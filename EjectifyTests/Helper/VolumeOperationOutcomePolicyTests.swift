@@ -230,6 +230,84 @@ struct VolumeOperationOutcomePolicyTests {
         #expect(VolumeOperationOutcomePolicy.nativeUnlockGraceDelay == .seconds(5))
     }
 
+    @Test func currentReadyRemountWorkflowCanContinueAfterSuspension() {
+        let shouldContinue = VolumeOperationOutcomePolicy.shouldContinueAutomaticRemountWorkflow(
+            taskCancelled: false,
+            workflowIsCurrent: true,
+            candidateExists: true,
+            isReadyToMount: true,
+            ejectModeEnabled: false
+        )
+
+        #expect(shouldContinue)
+    }
+
+    @Test(arguments: [
+        (taskCancelled: true, workflowIsCurrent: true, candidateExists: true, isReadyToMount: true, ejectModeEnabled: false),
+        (taskCancelled: false, workflowIsCurrent: false, candidateExists: true, isReadyToMount: true, ejectModeEnabled: false),
+        (taskCancelled: false, workflowIsCurrent: true, candidateExists: false, isReadyToMount: true, ejectModeEnabled: false),
+        (taskCancelled: false, workflowIsCurrent: true, candidateExists: true, isReadyToMount: false, ejectModeEnabled: false),
+        (taskCancelled: false, workflowIsCurrent: true, candidateExists: true, isReadyToMount: true, ejectModeEnabled: true)
+    ])
+    func cancelledOrStaleRemountWorkflowStopsAfterSuspension(
+        fixture: (
+            taskCancelled: Bool,
+            workflowIsCurrent: Bool,
+            candidateExists: Bool,
+            isReadyToMount: Bool,
+            ejectModeEnabled: Bool
+        )
+    ) {
+        let shouldContinue = VolumeOperationOutcomePolicy.shouldContinueAutomaticRemountWorkflow(
+            taskCancelled: fixture.taskCancelled,
+            workflowIsCurrent: fixture.workflowIsCurrent,
+            candidateExists: fixture.candidateExists,
+            isReadyToMount: fixture.isReadyToMount,
+            ejectModeEnabled: fixture.ejectModeEnabled
+        )
+
+        #expect(shouldContinue == false)
+    }
+
+    @Test func preservedCandidateReschedulesAfterCancelledWorkflowFinishes() {
+        let shouldReschedule = VolumeOperationOutcomePolicy.shouldRescheduleAutomaticRemountWorkflow(
+            candidateExists: true,
+            isReadyToMount: true,
+            ejectModeEnabled: false,
+            unmountInProgress: false,
+            encryptedUnlockInProgress: false
+        )
+
+        #expect(shouldReschedule)
+    }
+
+    @Test(arguments: [
+        (candidateExists: false, isReadyToMount: true, ejectModeEnabled: false, unmountInProgress: false, encryptedUnlockInProgress: false),
+        (candidateExists: true, isReadyToMount: false, ejectModeEnabled: false, unmountInProgress: false, encryptedUnlockInProgress: false),
+        (candidateExists: true, isReadyToMount: true, ejectModeEnabled: true, unmountInProgress: false, encryptedUnlockInProgress: false),
+        (candidateExists: true, isReadyToMount: true, ejectModeEnabled: false, unmountInProgress: true, encryptedUnlockInProgress: false),
+        (candidateExists: true, isReadyToMount: true, ejectModeEnabled: false, unmountInProgress: false, encryptedUnlockInProgress: true)
+    ])
+    func remountWorkflowDoesNotRescheduleWhileBlocked(
+        fixture: (
+            candidateExists: Bool,
+            isReadyToMount: Bool,
+            ejectModeEnabled: Bool,
+            unmountInProgress: Bool,
+            encryptedUnlockInProgress: Bool
+        )
+    ) {
+        let shouldReschedule = VolumeOperationOutcomePolicy.shouldRescheduleAutomaticRemountWorkflow(
+            candidateExists: fixture.candidateExists,
+            isReadyToMount: fixture.isReadyToMount,
+            ejectModeEnabled: fixture.ejectModeEnabled,
+            unmountInProgress: fixture.unmountInProgress,
+            encryptedUnlockInProgress: fixture.encryptedUnlockInProgress
+        )
+
+        #expect(shouldReschedule == false)
+    }
+
     @Test func confirmedLockedEncryptedAPFSMountFailureStartsNativeUnlockGrace() {
         let shouldStart = VolumeOperationOutcomePolicy.shouldStartNativeUnlockGrace(
             after: .mountFailed(status: Int32(kDAReturnNotPermitted)),
@@ -413,5 +491,98 @@ struct VolumeOperationOutcomePolicyTests {
         )
 
         #expect(decision == fixture.expected)
+    }
+
+    @Test func availableImageRestoreStartsOncePerReadinessGeneration() {
+        let shouldStart = VolumeOperationOutcomePolicy.shouldStartDiskImageRestore(
+            taskPending: false,
+            attemptedReadinessGeneration: 2,
+            currentReadinessGeneration: 3,
+            hostAvailable: true,
+            isReadyToMount: true,
+            ejectModeEnabled: false
+        )
+
+        #expect(shouldStart)
+    }
+
+    @Test(arguments: [
+        (taskPending: true, attemptedGeneration: Optional(2), currentGeneration: 3, hostAvailable: true, ready: true, eject: false),
+        (taskPending: false, attemptedGeneration: Optional(3), currentGeneration: 3, hostAvailable: true, ready: true, eject: false),
+        (taskPending: false, attemptedGeneration: Optional(2), currentGeneration: 3, hostAvailable: false, ready: true, eject: false),
+        (taskPending: false, attemptedGeneration: Optional(2), currentGeneration: 3, hostAvailable: true, ready: false, eject: false),
+        (taskPending: false, attemptedGeneration: Optional(2), currentGeneration: 3, hostAvailable: true, ready: true, eject: true)
+    ])
+    func unavailableOrAlreadyAttemptedImageRestoreDoesNotStart(
+        fixture: (
+            taskPending: Bool,
+            attemptedGeneration: Int?,
+            currentGeneration: Int,
+            hostAvailable: Bool,
+            ready: Bool,
+            eject: Bool
+        )
+    ) {
+        let shouldStart = VolumeOperationOutcomePolicy.shouldStartDiskImageRestore(
+            taskPending: fixture.taskPending,
+            attemptedReadinessGeneration: fixture.attemptedGeneration,
+            currentReadinessGeneration: fixture.currentGeneration,
+            hostAvailable: fixture.hostAvailable,
+            isReadyToMount: fixture.ready,
+            ejectModeEnabled: fixture.eject
+        )
+
+        #expect(shouldStart == false)
+    }
+
+    @Test func encryptedImageFailureDoesNotRetryWithinReadinessPass() {
+        let retryDelay = VolumeOperationOutcomePolicy.diskImageRestoreRetryDelay(
+            isEncrypted: true,
+            afterFailedAttemptAt: 0
+        )
+
+        #expect(retryDelay == nil)
+    }
+
+    @Test func unencryptedImageFailureUsesExistingRemountRetryDelay() {
+        let retryDelay = VolumeOperationOutcomePolicy.diskImageRestoreRetryDelay(
+            isEncrypted: false,
+            afterFailedAttemptAt: 0
+        )
+
+        #expect(retryDelay == VolumeOperationOutcomePolicy.automaticRemountRetryDelays.first)
+    }
+
+    @Test func imageRestoreAcceptsStableVolumeIdentities() {
+        let restored = VolumeOperationOutcomePolicy.didRestoreDiskImageVolumes(
+            attachSucceeded: true,
+            expectedVolumeIDs: ["first", "second"],
+            mountedVolumeIDs: ["first", "second", "unrelated"],
+            mountedVolumeCountFromAttachedDevices: 0
+        )
+
+        #expect(restored)
+    }
+
+    @Test func imageRestoreFallsBackToNewAttachmentDeviceMembership() {
+        let restored = VolumeOperationOutcomePolicy.didRestoreDiskImageVolumes(
+            attachSucceeded: true,
+            expectedVolumeIDs: ["old-fallback-id"],
+            mountedVolumeIDs: ["new-fallback-id"],
+            mountedVolumeCountFromAttachedDevices: 1
+        )
+
+        #expect(restored)
+    }
+
+    @Test func failedAttachNeverCountsAsRestored() {
+        let restored = VolumeOperationOutcomePolicy.didRestoreDiskImageVolumes(
+            attachSucceeded: false,
+            expectedVolumeIDs: ["image"],
+            mountedVolumeIDs: ["image"],
+            mountedVolumeCountFromAttachedDevices: 1
+        )
+
+        #expect(restored == false)
     }
 }

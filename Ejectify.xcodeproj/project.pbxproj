@@ -75,6 +75,21 @@
 		EB8200010000000000000001 /* UnlockVolumesWhenNeededPreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB8200040000000000000004 /* UnlockVolumesWhenNeededPreference.swift */; };
 		EB8200020000000000000002 /* UnlockVolumesWhenNeededPreference.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB8200040000000000000004 /* UnlockVolumesWhenNeededPreference.swift */; };
 		EB8200030000000000000003 /* UnlockVolumesWhenNeededPreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB8200050000000000000005 /* UnlockVolumesWhenNeededPreferenceTests.swift */; };
+		DA0100010000000000000001 /* DiskImageDependencyResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200010000000000000001 /* DiskImageDependencyResolver.swift */; };
+		DA0100020000000000000002 /* DiskImageOperationDependencyPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200020000000000000002 /* DiskImageOperationDependencyPlanner.swift */; };
+		DA0100030000000000000003 /* VolumeOperationBatchScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200030000000000000003 /* VolumeOperationBatchScheduler.swift */; };
+		DA0100040000000000000004 /* DiskImageDependencyResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200010000000000000001 /* DiskImageDependencyResolver.swift */; };
+		DA0100050000000000000005 /* DiskImageOperationDependencyPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200020000000000000002 /* DiskImageOperationDependencyPlanner.swift */; };
+		DA0100060000000000000006 /* VolumeOperationBatchScheduler.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200030000000000000003 /* VolumeOperationBatchScheduler.swift */; };
+		DA0100070000000000000007 /* DiskImageDependencyResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200040000000000000004 /* DiskImageDependencyResolverTests.swift */; };
+		DA0100080000000000000008 /* DiskImageOperationDependencyPlannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200050000000000000005 /* DiskImageOperationDependencyPlannerTests.swift */; };
+		DA0100090000000000000009 /* VolumeOperationBatchSchedulerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200060000000000000006 /* VolumeOperationBatchSchedulerTests.swift */; };
+		DA0100100000000000000010 /* DiskImageOperator.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200070000000000000007 /* DiskImageOperator.swift */; };
+		DA0100110000000000000011 /* DiskImageOperator.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200070000000000000007 /* DiskImageOperator.swift */; };
+		DA0100120000000000000012 /* PhysicalEjectTargetResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200080000000000000008 /* PhysicalEjectTargetResolver.swift */; };
+		DA0100130000000000000013 /* PhysicalEjectTargetResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200080000000000000008 /* PhysicalEjectTargetResolver.swift */; };
+		DA0100140000000000000014 /* DiskImageOperatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200090000000000000009 /* DiskImageOperatorTests.swift */; };
+		DA0100150000000000000015 /* PhysicalEjectTargetResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0200100000000000000010 /* PhysicalEjectTargetResolverTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -194,6 +209,16 @@
 		F01400020000000000000002 /* PowerManagementLogPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerManagementLogPolicy.swift; sourceTree = "<group>"; };
 		F01400050000000000000005 /* PowerManagementLogPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerManagementLogPolicyTests.swift; sourceTree = "<group>"; };
 		F0CE00020000000000000002 /* DiskArbitrationVolumeOperatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskArbitrationVolumeOperatorTests.swift; sourceTree = "<group>"; };
+		DA0200010000000000000001 /* DiskImageDependencyResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskImageDependencyResolver.swift; sourceTree = "<group>"; };
+		DA0200020000000000000002 /* DiskImageOperationDependencyPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskImageOperationDependencyPlanner.swift; sourceTree = "<group>"; };
+		DA0200030000000000000003 /* VolumeOperationBatchScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeOperationBatchScheduler.swift; sourceTree = "<group>"; };
+		DA0200040000000000000004 /* DiskImageDependencyResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskImageDependencyResolverTests.swift; sourceTree = "<group>"; };
+		DA0200050000000000000005 /* DiskImageOperationDependencyPlannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskImageOperationDependencyPlannerTests.swift; sourceTree = "<group>"; };
+		DA0200060000000000000006 /* VolumeOperationBatchSchedulerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeOperationBatchSchedulerTests.swift; sourceTree = "<group>"; };
+		DA0200070000000000000007 /* DiskImageOperator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskImageOperator.swift; sourceTree = "<group>"; };
+		DA0200080000000000000008 /* PhysicalEjectTargetResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhysicalEjectTargetResolver.swift; sourceTree = "<group>"; };
+		DA0200090000000000000009 /* DiskImageOperatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskImageOperatorTests.swift; sourceTree = "<group>"; };
+		DA0200100000000000000010 /* PhysicalEjectTargetResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhysicalEjectTargetResolverTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -314,13 +339,18 @@
 			children = (
 				E8A100040000000000000004 /* APFSEncryptedVolumeUnlocker.swift */,
 				E9B200040000000000000004 /* APFSVolumeLockStateProbe.swift */,
+				DA0200010000000000000001 /* DiskImageDependencyResolver.swift */,
+				DA0200020000000000000002 /* DiskImageOperationDependencyPlanner.swift */,
+				DA0200070000000000000007 /* DiskImageOperator.swift */,
 				E8A100050000000000000005 /* EncryptedVolumeCredentialStore.swift */,
 				C0A100000000000000000066 /* PrivilegedHelperConfiguration.swift */,
 				C0A100000000000000000073 /* Log.swift */,
 				F01400020000000000000002 /* PowerManagementLogPolicy.swift */,
+				DA0200080000000000000008 /* PhysicalEjectTargetResolver.swift */,
 				C0A100000000000000000011 /* PrivilegedDiskServiceProtocol.swift */,
 				D1E700A32F8A000100C0D001 /* PrivilegedHelperLifecycleManager.swift */,
 				E7C710020000000000000002 /* VolumeOperationOutcomePolicy.swift */,
+				DA0200030000000000000003 /* VolumeOperationBatchScheduler.swift */,
 				C0A100000000000000000012 /* VolumeOperationRouter.swift */,
 				C0A100000000000000000053 /* DiskArbitrationVolumeOperator.swift */,
 				C0A100000000000000000063 /* VolumeLogLabelFormatter.swift */,
@@ -352,10 +382,15 @@
 			children = (
 				E8A1000C000000000000000C /* APFSEncryptedVolumeUnlockerTests.swift */,
 				E9B200050000000000000005 /* APFSVolumeLockStateProbeTests.swift */,
+				DA0200040000000000000004 /* DiskImageDependencyResolverTests.swift */,
+				DA0200050000000000000005 /* DiskImageOperationDependencyPlannerTests.swift */,
+				DA0200090000000000000009 /* DiskImageOperatorTests.swift */,
 				F0CE00020000000000000002 /* DiskArbitrationVolumeOperatorTests.swift */,
 				E7C700060000000000000006 /* LogTests.swift */,
 				F01400050000000000000005 /* PowerManagementLogPolicyTests.swift */,
+				DA0200100000000000000010 /* PhysicalEjectTargetResolverTests.swift */,
 				E7C710040000000000000004 /* VolumeOperationOutcomePolicyTests.swift */,
+				DA0200060000000000000006 /* VolumeOperationBatchSchedulerTests.swift */,
 				E7C700070000000000000007 /* VolumeLogLabelFormatterTests.swift */,
 			);
 			path = Helper;
@@ -560,10 +595,14 @@
 			files = (
 				E8A100010000000000000001 /* APFSEncryptedVolumeUnlocker.swift in Sources */,
 				E9B200010000000000000001 /* APFSVolumeLockStateProbe.swift in Sources */,
+				DA0100010000000000000001 /* DiskImageDependencyResolver.swift in Sources */,
+				DA0100020000000000000002 /* DiskImageOperationDependencyPlanner.swift in Sources */,
+				DA0100100000000000000010 /* DiskImageOperator.swift in Sources */,
 				E8A100020000000000000002 /* EncryptedVolumeCredentialStore.swift in Sources */,
 				E8A100030000000000000003 /* EncryptedVolumePasswordPrompt.swift in Sources */,
 				C0A100000000000000000061 /* VolumeLogLabelFormatter.swift in Sources */,
 				E7C710010000000000000001 /* VolumeOperationOutcomePolicy.swift in Sources */,
+				DA0100030000000000000003 /* VolumeOperationBatchScheduler.swift in Sources */,
 				C0A100000000000000000071 /* Log.swift in Sources */,
 				C0A100000000000000000051 /* DiskArbitrationVolumeOperator.swift in Sources */,
 				A1B2C3D425C0AA1100ABC001 /* DAReturn+StatusDescription.swift in Sources */,
@@ -581,6 +620,7 @@
 				D1E700AB2F8A000100C0D001 /* StopNotificationView.swift in Sources */,
 				D4A100A12FB0000100D0A001 /* DiagnosticsReportController.swift in Sources */,
 				F01400010000000000000001 /* PowerManagementLogPolicy.swift in Sources */,
+				DA0100120000000000000012 /* PhysicalEjectTargetResolver.swift in Sources */,
 				B8DFADBA256D0565009E9296 /* ActivityController.swift in Sources */,
 				D1E700A12F8A000100C0D001 /* SystemSleepPowerObserver.swift in Sources */,
 				B82E12D32570FF0F004547C7 /* Preference.swift in Sources */,
@@ -612,6 +652,10 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DA0100040000000000000004 /* DiskImageDependencyResolver.swift in Sources */,
+				DA0100050000000000000005 /* DiskImageOperationDependencyPlanner.swift in Sources */,
+				DA0100110000000000000011 /* DiskImageOperator.swift in Sources */,
+				DA0100060000000000000006 /* VolumeOperationBatchScheduler.swift in Sources */,
 				E8A100070000000000000007 /* APFSEncryptedVolumeUnlocker.swift in Sources */,
 				E9B200020000000000000002 /* APFSVolumeLockStateProbe.swift in Sources */,
 				EB8200020000000000000002 /* UnlockVolumesWhenNeededPreference.swift in Sources */,
@@ -623,14 +667,20 @@
 				E8A1000B000000000000000B /* VolumeTests.swift in Sources */,
 				E8A1000F000000000000000F /* DiskArbitrationVolumeOperator.swift in Sources */,
 				F0CE00010000000000000001 /* DiskArbitrationVolumeOperatorTests.swift in Sources */,
+				DA0100070000000000000007 /* DiskImageDependencyResolverTests.swift in Sources */,
+				DA0100080000000000000008 /* DiskImageOperationDependencyPlannerTests.swift in Sources */,
+				DA0100140000000000000014 /* DiskImageOperatorTests.swift in Sources */,
 				E7C710060000000000000006 /* DAReturn+StatusDescription.swift in Sources */,
 				E7C700030000000000000003 /* Log.swift in Sources */,
 				F01400030000000000000003 /* PowerManagementLogPolicy.swift in Sources */,
+				DA0100130000000000000013 /* PhysicalEjectTargetResolver.swift in Sources */,
 				F01400040000000000000004 /* PowerManagementLogPolicyTests.swift in Sources */,
+				DA0100150000000000000015 /* PhysicalEjectTargetResolverTests.swift in Sources */,
 				E7C710050000000000000005 /* VolumeOperationOutcomePolicy.swift in Sources */,
 				E7C700040000000000000004 /* VolumeLogLabelFormatter.swift in Sources */,
 				E7C700010000000000000001 /* LogTests.swift in Sources */,
 				E7C710030000000000000003 /* VolumeOperationOutcomePolicyTests.swift in Sources */,
+				DA0100090000000000000009 /* VolumeOperationBatchSchedulerTests.swift in Sources */,
 				E7C700020000000000000002 /* VolumeLogLabelFormatterTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

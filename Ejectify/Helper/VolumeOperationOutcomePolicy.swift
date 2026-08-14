@@ -82,6 +82,32 @@ enum VolumeOperationOutcomePolicy {
     /// Time allowed for macOS to unlock an encrypted APFS volume using its native credential handling.
     static let nativeUnlockGraceDelay: Duration = .seconds(5)
 
+    /// Returns whether an automatic remount task still owns valid work after a suspension point.
+    static func shouldContinueAutomaticRemountWorkflow(
+        taskCancelled: Bool,
+        workflowIsCurrent: Bool,
+        candidateExists: Bool,
+        isReadyToMount: Bool,
+        ejectModeEnabled: Bool
+    ) -> Bool {
+        !taskCancelled && workflowIsCurrent && candidateExists && isReadyToMount && !ejectModeEnabled
+    }
+
+    /// Returns whether a completed workflow should restart reconciliation after readiness recovered.
+    static func shouldRescheduleAutomaticRemountWorkflow(
+        candidateExists: Bool,
+        isReadyToMount: Bool,
+        ejectModeEnabled: Bool,
+        unmountInProgress: Bool,
+        encryptedUnlockInProgress: Bool
+    ) -> Bool {
+        candidateExists
+            && isReadyToMount
+            && !ejectModeEnabled
+            && !unmountInProgress
+            && !encryptedUnlockInProgress
+    }
+
     /// Converts the helper's non-optional raw status into the optional status used by app routing.
     static func normalizedHelperStatus(success: Bool, rawStatus: Int32) -> DAReturn? {
         guard !success, rawStatus != Int32(kDAReturnSuccess) else {
@@ -153,6 +179,45 @@ enum VolumeOperationOutcomePolicy {
         }
 
         return automaticRemountRetryDelays[index]
+    }
+
+    /// Returns whether one detached image is eligible to start in the current readiness pass.
+    static func shouldStartDiskImageRestore(
+        taskPending: Bool,
+        attemptedReadinessGeneration: Int?,
+        currentReadinessGeneration: Int,
+        hostAvailable: Bool,
+        isReadyToMount: Bool,
+        ejectModeEnabled: Bool
+    ) -> Bool {
+        !taskPending
+            && attemptedReadinessGeneration != currentReadinessGeneration
+            && hostAvailable
+            && isReadyToMount
+            && !ejectModeEnabled
+    }
+
+    /// Reuses automatic remount delays for noninteractive image attaches while avoiding repeated encrypted prompts.
+    static func diskImageRestoreRetryDelay(
+        isEncrypted: Bool,
+        afterFailedAttemptAt index: Int
+    ) -> Duration? {
+        guard !isEncrypted else {
+            return nil
+        }
+        return automaticRemountRetryDelay(afterFailedAttemptAt: index)
+    }
+
+    /// Confirms an attachment restored either by stable volume IDs or by its newly attached BSD devices.
+    static func didRestoreDiskImageVolumes(
+        attachSucceeded: Bool,
+        expectedVolumeIDs: Set<String>,
+        mountedVolumeIDs: Set<String>,
+        mountedVolumeCountFromAttachedDevices: Int
+    ) -> Bool {
+        attachSucceeded
+            && (expectedVolumeIDs.isSubset(of: mountedVolumeIDs)
+                || mountedVolumeCountFromAttachedDevices >= expectedVolumeIDs.count)
     }
 
     /// Returns whether a failed normal mount should query live encrypted APFS lock state.

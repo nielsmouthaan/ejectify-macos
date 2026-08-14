@@ -10,7 +10,7 @@ import Testing
 
 struct DiskArbitrationVolumeOperatorTests {
 
-    @Test func normalEjectSkipsExplicitUnmount() {
+    @Test func normalEjectUnmountsWholeDiskBeforeEject() {
         var operations: [String] = []
 
         let result = DiskArbitrationVolumeOperator.performEjectSequence(
@@ -26,7 +26,8 @@ struct DiskArbitrationVolumeOperatorTests {
         )
 
         #expect(result.success)
-        #expect(operations == ["eject"])
+        #expect(result.message == "Whole-disk unmount completed before eject")
+        #expect(operations == ["unmount", "eject"])
     }
 
     @Test func forcedUnmountCompletesBeforeEject() {
@@ -68,6 +69,26 @@ struct DiskArbitrationVolumeOperatorTests {
         #expect(didRequestEject == false)
         #expect(result.message == "Forced whole-disk unmount before eject failed: Disk is busy")
         #expect(result.status == busyStatus)
+    }
+
+    @Test func normalUnmountFailurePreventsEject() {
+        var didRequestEject = false
+        let busyStatus = DAReturn(kDAReturnBusy)
+
+        let result = DiskArbitrationVolumeOperator.performEjectSequence(
+            forceUnmount: false,
+            unmountWholeDisk: {
+                operationResult(success: false, message: "Disk is busy", status: busyStatus)
+            },
+            eject: {
+                didRequestEject = true
+                return successfulResult()
+            }
+        )
+
+        #expect(result.success == false)
+        #expect(didRequestEject == false)
+        #expect(result.message == "Whole-disk unmount before eject failed: Disk is busy")
     }
 
     @Test func alreadyUnmountedForceEjectPreparationContinuesWithEject() {
@@ -128,8 +149,15 @@ struct DiskArbitrationVolumeOperatorTests {
         #expect(result.status == unsupportedStatus)
     }
 
+    @Test func normalEjectPreparationUsesWholeDiskOption() {
+        let options = DiskArbitrationVolumeOperator.ejectUnmountOptions(force: false)
+
+        #expect(options & DADiskUnmountOptions(kDADiskUnmountOptionWhole) != 0)
+        #expect(options & DADiskUnmountOptions(kDADiskUnmountOptionForce) == 0)
+    }
+
     @Test func forcedEjectPreparationUsesForceAndWholeDiskOptions() {
-        let options = DiskArbitrationVolumeOperator.forcedEjectUnmountOptions
+        let options = DiskArbitrationVolumeOperator.ejectUnmountOptions(force: true)
 
         #expect(options & DADiskUnmountOptions(kDADiskUnmountOptionForce) != 0)
         #expect(options & DADiskUnmountOptions(kDADiskUnmountOptionWhole) != 0)

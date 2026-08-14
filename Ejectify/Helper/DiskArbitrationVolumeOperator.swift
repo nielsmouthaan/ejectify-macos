@@ -114,8 +114,13 @@ enum DiskArbitrationVolumeOperator {
         callbackState.semaphore.signal()
     }
 
-    /// Options matching `diskutil eject force` preparation by force-unmounting every volume on the whole disk.
-    static let forcedEjectUnmountOptions = DADiskUnmountOptions(kDADiskUnmountOptionForce | kDADiskUnmountOptionWhole)
+    /// Returns whole-disk unmount options used before every physical eject request.
+    static func ejectUnmountOptions(force: Bool) -> DADiskUnmountOptions {
+        let baseOptions = DADiskUnmountOptions(kDADiskUnmountOptionWhole)
+        return force
+            ? DADiskUnmountOptions(baseOptions | DADiskUnmountOptions(kDADiskUnmountOptionForce))
+            : baseOptions
+    }
 
     /// Shared callback queue used by the shared Disk Arbitration session.
     private static let callbackQueue = DispatchQueue(
@@ -138,7 +143,19 @@ enum DiskArbitrationVolumeOperator {
             return OperationResult(success: false, message: "Disk Arbitration session unavailable", status: nil)
         }
 
-        guard let disk = resolveDisk(volumeUUID: volumeUUID, volumeName: volumeName, bsdName: bsdName, session: session) else {
+        let disk: DADisk?
+        if case .eject = operation, volumeUUID == nil, volumeName.isEmpty {
+            disk = resolveExactDiskByBSDName(bsdName, session: session)
+        } else {
+            disk = resolveDisk(
+                volumeUUID: volumeUUID,
+                volumeName: volumeName,
+                bsdName: bsdName,
+                session: session
+            )
+        }
+
+        guard let disk else {
             return OperationResult(success: false, message: "Disk for requested volume not found", status: Int32(kDAReturnNotFound))
         }
 
@@ -166,8 +183,14 @@ enum DiskArbitrationVolumeOperator {
             return performEjectSequence(
                 forceUnmount: forceUnmount,
                 unmountWholeDisk: {
-                    performRequest(operationName: "forced whole-disk unmount", timeout: timeout) { callback, context in
-                        DADiskUnmount(wholeDisk, forcedEjectUnmountOptions, callback, context)
+                    let operationName = forceUnmount ? "forced whole-disk unmount" : "whole-disk unmount"
+                    return performRequest(operationName: operationName, timeout: timeout) { callback, context in
+                        DADiskUnmount(
+                            wholeDisk,
+                            ejectUnmountOptions(force: forceUnmount),
+                            callback,
+                            context
+                        )
                     }
                 },
                 eject: {
@@ -184,30 +207,34 @@ enum DiskArbitrationVolumeOperator {
         }
     }
 
-    /// Performs optional forced-unmount preparation followed by a normal eject request.
+    /// Unmounts every volume on the whole disk before issuing the physical eject request.
     static func performEjectSequence(
         forceUnmount: Bool,
         unmountWholeDisk: () -> OperationResult,
         eject: () -> OperationResult
     ) -> OperationResult {
-        guard forceUnmount else {
-            return eject()
-        }
-
         let unmountResult = unmountWholeDisk()
         let isAlreadyUnmounted = unmountResult.status == Int32(kDAReturnNotMounted)
         guard unmountResult.success || isAlreadyUnmounted else {
-            return unmountResult.withMessagePrefix("Forced whole-disk unmount before eject failed")
+            let prefix = forceUnmount
+                ? "Forced whole-disk unmount before eject failed"
+                : "Whole-disk unmount before eject failed"
+            return unmountResult.withMessagePrefix(prefix)
         }
 
         let ejectResult = eject()
         guard ejectResult.success else {
-            return ejectResult.withMessagePrefix("Eject after forced whole-disk unmount failed")
+            let prefix = forceUnmount
+                ? "Eject after forced whole-disk unmount failed"
+                : "Eject after whole-disk unmount failed"
+            return ejectResult.withMessagePrefix(prefix)
         }
 
         return OperationResult(
             success: true,
-            message: "Forced whole-disk unmount completed before eject",
+            message: forceUnmount
+                ? "Forced whole-disk unmount completed before eject"
+                : "Whole-disk unmount completed before eject",
             status: nil
         )
     }
@@ -332,6 +359,28 @@ enum DiskArbitrationVolumeOperator {
             return nil
         }
 
+        return disk
+    }
+
+    /// Resolves an already validated whole-disk eject target without volume UUID or name matching.
+    private static func resolveExactDiskByBSDName(_ bsdName: String, session: DASession) -> DADisk? {
+        guard !bsdName.isEmpty else {
+            return nil
+        }
+
+        let disk = bsdName.withCString { rawBSDName in
+            DADiskCreateFromBSDName(kCFAllocatorDefault, session, rawBSDName)
+        }
+
+        guard let disk,
+              let diskInfo = DADiskCopyDescription(disk) as? [NSString: Any],
+              let resolvedBSDName = diskInfo[kDADiskDescriptionMediaBSDNameKey] as? String,
+              resolvedBSDName == bsdName else {
+            Log.volumeOperations.error("Exact whole-disk eject target could not be resolved; wholeDiskBSDName=\(bsdName)")
+            return nil
+        }
+
+        Log.volumeOperations.info("Exact whole-disk eject target resolved; wholeDiskBSDName=\(bsdName)")
         return disk
     }
 

@@ -12,7 +12,7 @@ import Foundation
 final class Volume {
 
     /// Describes how a volume should be grouped in the menu.
-    enum Category {
+    enum Category: Equatable, Sendable {
         case internalVolume
         case external
         case diskImage

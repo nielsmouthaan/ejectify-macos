@@ -16,14 +16,48 @@ final class ActivityController {
     /// Volumes still pending wake-time reconciliation after an automatic unmount attempt.
     private var remountCandidates: [Volume] = []
 
+    /// One detached image that should be attached again after its backing host becomes available.
+    private struct DiskImageRestoreCandidate: Equatable, Sendable {
+        let id: String
+        let hostVolumeID: String
+        let relativeBackingPath: String
+        let isWritable: Bool
+        let isEncrypted: Bool
+        let mountedVolumeIDs: Set<String>
+    }
+
+    /// Disk image restore candidates kept only for the lifetime of this app process.
+    private var diskImageRestoreCandidates: [String: DiskImageRestoreCandidate] = [:]
+
+    /// Owns one automatic disk image restore task until that workflow has finished.
+    private struct PendingDiskImageRestoreTask {
+        let workflowID: UUID
+        let task: Task<Void, Never>
+    }
+
+    /// Pending disk image restore tasks keyed by their original attachment BSD identifier.
+    private var pendingDiskImageRestoreTasks: [String: PendingDiskImageRestoreTask] = [:]
+
+    /// Readiness generation in which each image candidate most recently exhausted its restore work.
+    private var diskImageRestoreAttemptGeneration: [String: Int] = [:]
+
+    /// Increments whenever the machine becomes ready for a new automatic restoration pass.
+    private var mountReadinessGeneration = 0
+
     /// Volume identifiers currently processing an unmount request.
     private var inFlightUnmounts: Set<String> = []
 
     /// Whole-disk BSD names currently processing an eject request.
     private var inFlightEjects: Set<String> = []
 
+    /// Owns one automatic remount task until that exact workflow has finished.
+    private struct PendingMountTask {
+        let workflowID: UUID
+        let task: Task<Void, Never>
+    }
+
     /// Pending mount tasks keyed by volume identifier.
-    private var pendingMountTasks: [String: Task<Void, Never>] = [:]
+    private var pendingMountTasks: [String: PendingMountTask] = [:]
 
     /// Volume identifiers currently owned by an encrypted APFS unlock workflow.
     private var encryptedUnlocksInProgress: Set<String> = []
@@ -125,37 +159,100 @@ final class ActivityController {
     /// Handles all currently enabled volumes using the configured automatic disk operation.
     @objc func unmountVolumes(notification: Notification) {
         Log.powerEvents.log("Disk operation trigger received; notification=\(notification.name.rawValue)")
-        let enabledVolumes = Volume.mountedVolumes().filter(\.enabled)
+        let mountedVolumes = Volume.mountedVolumes()
+        let enabledVolumes = mountedVolumes.filter(\.enabled)
 
         guard !Preference.ejectInsteadOfUnmount else {
             clearRemountStateForEjectMode()
-            let representatives = Volume.uniqueWholeDiskRepresentatives(from: enabledVolumes)
-            Log.volumeOperations.log("Automatic eject batch started: \(representatives.count) whole disk(s) for \(enabledVolumes.count) enabled volume(s)")
+            Log.volumeOperations.log("Automatic eject batch started for \(enabledVolumes.count) enabled volume(s)")
 
-            for volume in representatives {
-                requestEject(for: volume) { _ in }
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    return
+                }
+
+                _ = await performDiskOperationBatch(
+                    mountedVolumes: mountedVolumes,
+                    volumes: enabledVolumes,
+                    operationKind: .eject,
+                    createImageRestoreCandidates: false
+                )
             }
             return
         }
 
         mergeRemountCandidates(with: enabledVolumes, reason: "Unmount trigger received")
 
-        for volume in enabledVolumes {
-            requestUnmount(for: volume) { _ in }
+        Task { @MainActor [weak self] in
+            guard let self else {
+                return
+            }
+
+            _ = await performDiskOperationBatch(
+                mountedVolumes: mountedVolumes,
+                volumes: enabledVolumes,
+                operationKind: .unmount,
+                createImageRestoreCandidates: true
+            )
+        }
+    }
+
+    /// Handles all currently enabled volumes using the configured user-initiated operation.
+    func performManualVolumeOperation() {
+        let mountedVolumes = Volume.mountedVolumes()
+        let enabledVolumes = mountedVolumes.filter(\.enabled)
+
+        guard !Preference.ejectInsteadOfUnmount else {
+            clearRemountStateForEjectMode()
+            Log.app.log("Manual eject-all triggered for \(enabledVolumes.count) enabled volume(s)")
+
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    return
+                }
+
+                _ = await performDiskOperationBatch(
+                    mountedVolumes: mountedVolumes,
+                    volumes: enabledVolumes,
+                    operationKind: .eject,
+                    createImageRestoreCandidates: false
+                )
+            }
+            return
+        }
+
+        Log.app.log("Manual unmount-all triggered: \(enabledVolumes.count) enabled volumes")
+        Task { @MainActor [weak self] in
+            guard let self else {
+                return
+            }
+
+            _ = await performDiskOperationBatch(
+                mountedVolumes: mountedVolumes,
+                volumes: enabledVolumes,
+                operationKind: .unmount,
+                createImageRestoreCandidates: false
+            )
         }
     }
 
     /// Cancels pending mounts and clears remount candidates because ejected disks cannot be remounted automatically.
     func clearRemountStateForEjectMode() {
         let candidateCount = remountCandidates.count
+        let imageCandidateCount = diskImageRestoreCandidates.count
         cancelAllPendingMountTasks(reason: "Eject mode enabled")
+        cancelAllPendingDiskImageRestoreTasks(reason: "Eject mode enabled")
         remountCandidates.removeAll()
+        diskImageRestoreCandidates.removeAll()
+        diskImageRestoreAttemptGeneration.removeAll()
 
-        guard candidateCount > 0 else {
+        guard candidateCount > 0 || imageCandidateCount > 0 else {
             return
         }
 
-        Log.volumeOperations.log("Remount candidates cleared because eject mode is enabled: count=\(candidateCount)")
+        Log.volumeOperations.log(
+            "Remount candidates cleared because eject mode is enabled: volumeCount=\(candidateCount); imageCount=\(imageCandidateCount)"
+        )
     }
 
     /// Registers only the selected unmount trigger while remounting remains readiness-based.
@@ -253,11 +350,13 @@ final class ActivityController {
         }
 
         if isNowReadyToMount {
+            mountReadinessGeneration += 1
             Log.powerEvents.info("Mount readiness changed; isReady=true")
             triggerMountPass()
         } else {
             Log.powerEvents.info("Mount readiness changed; isReady=false")
             cancelAllPendingMountTasks(reason: "Mount readiness left ready state")
+            cancelAllPendingDiskImageRestoreTasks(reason: "Mount readiness left ready state")
         }
     }
 
@@ -269,15 +368,18 @@ final class ActivityController {
             return
         }
 
-        guard !self.remountCandidates.isEmpty else {
+        guard !self.remountCandidates.isEmpty || !self.diskImageRestoreCandidates.isEmpty else {
             Log.volumeOperations.info("Mount pass skipped: no remount candidates")
             return
         }
 
-        Log.volumeOperations.log("Mount pass triggered: \(self.remountCandidates.count) candidate(s)")
+        Log.volumeOperations.log(
+            "Mount pass triggered: volumeCount=\(self.remountCandidates.count); imageCount=\(self.diskImageRestoreCandidates.count)"
+        )
         for volume in self.remountCandidates {
             scheduleMountTask(for: volume)
         }
+        reconcileDiskImageRestoreCandidates()
     }
 
     /// Merges new automatic unmounts into the pending remount set while preserving older pending entries.
@@ -369,50 +471,93 @@ final class ActivityController {
     /// Clears any pending automatic remount state when macOS reports the volume has already mounted.
     @objc private func handleManagedVolumeDidMount(_ notification: Notification) {
         guard let volumeURL = notification.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL,
-              let volume = Volume.fromURL(url: volumeURL),
-              hasRemountCandidate(withID: volume.id) else {
+              let volume = Volume.fromURL(url: volumeURL) else {
             return
         }
 
-        cancelPendingMountTask(for: volume.id)
-        removeRemountCandidate(withID: volume.id)
-        Log.volumeOperations.info("Remount candidate cleared after external mount notification for \(volume.logLabel)")
+        if hasRemountCandidate(withID: volume.id) {
+            cancelPendingMountTask(for: volume.id)
+            removeRemountCandidate(withID: volume.id)
+            Log.volumeOperations.info("Remount candidate cleared after external mount notification for \(volume.logLabel)")
+        }
+
+        if isReadyToMount {
+            reconcileDiskImageRestoreCandidates()
+        }
     }
 
-    /// Cancels and removes any pending mount task for a volume.
+    /// Cancels a pending mount task while retaining ownership until the task exits.
     private func cancelPendingMountTask(for volumeID: String) {
-        pendingMountTasks[volumeID]?.cancel()
-        pendingMountTasks.removeValue(forKey: volumeID)
+        pendingMountTasks[volumeID]?.task.cancel()
     }
 
-    /// Cancels all currently pending mount or retry tasks.
+    /// Cancels all currently pending mount or retry tasks while they finish cooperatively.
     private func cancelAllPendingMountTasks(reason: String) {
         guard !pendingMountTasks.isEmpty else {
             return
         }
 
         Log.volumeOperations.info("Cancelling \(self.pendingMountTasks.count) pending mount task(s): \(reason)")
-        for task in pendingMountTasks.values {
-            task.cancel()
+        for pendingTask in pendingMountTasks.values {
+            pendingTask.task.cancel()
         }
-        pendingMountTasks.removeAll()
+    }
+
+    /// Returns whether the calling task still owns a current and usable remount workflow.
+    private func canContinueMountWorkflow(for volumeID: String, workflowID: UUID) -> Bool {
+        VolumeOperationOutcomePolicy.shouldContinueAutomaticRemountWorkflow(
+            taskCancelled: Task.isCancelled,
+            workflowIsCurrent: pendingMountTasks[volumeID]?.workflowID == workflowID,
+            candidateExists: hasRemountCandidate(withID: volumeID),
+            isReadyToMount: isReadyToMount,
+            ejectModeEnabled: Preference.ejectInsteadOfUnmount
+        )
+    }
+
+    /// Returns whether the supplied workflow still owns the volume, regardless of readiness or cancellation.
+    private func isCurrentMountWorkflow(for volumeID: String, workflowID: UUID) -> Bool {
+        pendingMountTasks[volumeID]?.workflowID == workflowID
+    }
+
+    /// Releases one workflow and restarts reconciliation if readiness recovered during cancellation.
+    private func finishMountWorkflow(for volume: Volume, workflowID: UUID) {
+        guard isCurrentMountWorkflow(for: volume.id, workflowID: workflowID) else {
+            return
+        }
+
+        pendingMountTasks.removeValue(forKey: volume.id)
+
+        guard VolumeOperationOutcomePolicy.shouldRescheduleAutomaticRemountWorkflow(
+            candidateExists: hasRemountCandidate(withID: volume.id),
+            isReadyToMount: isReadyToMount,
+            ejectModeEnabled: Preference.ejectInsteadOfUnmount,
+            unmountInProgress: inFlightUnmounts.contains(volume.id),
+            encryptedUnlockInProgress: encryptedUnlocksInProgress.contains(volume.id)
+        ) else {
+            return
+        }
+
+        Log.volumeOperations.info("Rescheduling automatic remount after previous workflow finished for \(volume.logLabel)")
+        scheduleMountTask(for: volume)
     }
 
     /// Schedules an immediate automatic remount sequence for a volume when one is not already pending.
     private func scheduleMountTask(for volume: Volume) {
         let volumeID = volume.id
-        guard pendingMountTasks[volumeID] == nil else {
+        guard pendingMountTasks[volumeID] == nil,
+              !encryptedUnlocksInProgress.contains(volumeID) else {
             return
         }
 
         Log.volumeOperations.log("Automatic remount sequence scheduled for \(volume.logLabel)")
 
-        pendingMountTasks[volumeID] = Task { @MainActor [weak self] in
+        let workflowID = UUID()
+        let task = Task { @MainActor [weak self] in
             guard let self else {
                 return
             }
             defer {
-                self.pendingMountTasks.removeValue(forKey: volumeID)
+                self.finishMountWorkflow(for: volume, workflowID: workflowID)
             }
 
             var attemptIndex = 0
@@ -424,11 +569,7 @@ final class ActivityController {
                     return
                 }
 
-                guard self.isReadyToMount else {
-                    return
-                }
-
-                guard self.hasRemountCandidate(withID: volumeID) else {
+                guard self.canContinueMountWorkflow(for: volumeID, workflowID: workflowID) else {
                     return
                 }
 
@@ -441,7 +582,7 @@ final class ActivityController {
                         }
                     }
 
-                    guard !Task.isCancelled else {
+                    guard self.canContinueMountWorkflow(for: volumeID, workflowID: workflowID) else {
                         return
                     }
 
@@ -472,9 +613,7 @@ final class ActivityController {
                         request: APFSVolumeLockStateProbe.Request(volume: volume)
                     )
 
-                    guard !Task.isCancelled,
-                          !Preference.ejectInsteadOfUnmount,
-                          self.hasRemountCandidate(withID: volumeID) else {
+                    guard self.canContinueMountWorkflow(for: volumeID, workflowID: workflowID) else {
                         return
                     }
 
@@ -498,7 +637,7 @@ final class ActivityController {
                             return
                         }
 
-                        guard !Task.isCancelled else {
+                        guard self.canContinueMountWorkflow(for: volumeID, workflowID: workflowID) else {
                             Log.volumeOperations.info("Native unlock grace cancelled; reason=task_cancelled; \(volume.logLabel)")
                             return
                         }
@@ -516,6 +655,11 @@ final class ActivityController {
                             let postGraceLockState = await self.encryptedVolumeLockStateProbe.lockState(
                                 request: APFSVolumeLockStateProbe.Request(volume: volume)
                             )
+
+                            guard self.canContinueMountWorkflow(for: volumeID, workflowID: workflowID) else {
+                                Log.volumeOperations.info("Native unlock grace cancelled; reason=stale_remount_state; \(volume.logLabel)")
+                                return
+                            }
 
                             switch postGraceLockState {
                             case .unlocked:
@@ -568,9 +712,20 @@ final class ActivityController {
                             return
                         }
 
-                        switch await self.unlockEncryptedVolume(for: volume) {
+                        let unlockOutcome = await self.unlockEncryptedVolume(
+                            for: volume,
+                            workflowID: workflowID
+                        )
+
+                        guard self.canContinueMountWorkflow(for: volumeID, workflowID: workflowID) else {
+                            Log.volumeOperations.info("Encrypted APFS unlock result ignored for stale remount workflow for \(volume.logLabel)")
+                            return
+                        }
+
+                        switch unlockOutcome {
                         case .succeeded:
                             self.applyRemountCandidateDisposition(after: .remountSucceeded, volumeID: volumeID)
+                            self.reconcileDiskImageRestoreCandidates()
                         case .mountNormally:
                             Log.volumeOperations.log("Normal mounting resumed after encrypted APFS state became unlocked; \(volume.logLabel)")
                             continue
@@ -586,6 +741,7 @@ final class ActivityController {
                 switch VolumeOperationOutcomePolicy.automaticRemountAttemptOutcome(for: attemptResult) {
                 case .succeeded:
                     self.applyRemountCandidateDisposition(after: .remountSucceeded, volumeID: volumeID)
+                    self.reconcileDiskImageRestoreCandidates()
                     return
                 case .terminalFailure:
                     Log.volumeOperations.info("Automatic remount stopped due to non-retryable status for \(volume.logLabel)")
@@ -612,6 +768,185 @@ final class ActivityController {
                 }
             }
         }
+
+        pendingMountTasks[volumeID] = PendingMountTask(workflowID: workflowID, task: task)
+    }
+
+    /// Cancels all pending disk image attach tasks while retaining their restore candidates.
+    private func cancelAllPendingDiskImageRestoreTasks(reason: String) {
+        guard !pendingDiskImageRestoreTasks.isEmpty else {
+            return
+        }
+
+        Log.volumeOperations.info(
+            "Cancelling \(self.pendingDiskImageRestoreTasks.count) pending disk image restore task(s): \(reason)"
+        )
+        for pendingTask in pendingDiskImageRestoreTasks.values {
+            pendingTask.task.cancel()
+        }
+    }
+
+    /// Starts every image restore whose backing host is currently mounted and ready.
+    private func reconcileDiskImageRestoreCandidates() {
+        guard isReadyToMount,
+              !Preference.ejectInsteadOfUnmount,
+              !diskImageRestoreCandidates.isEmpty else {
+            return
+        }
+
+        let mountedVolumes = Volume.mountedVolumes()
+        let mountedVolumeByID = Dictionary(uniqueKeysWithValues: mountedVolumes.map { ($0.id, $0) })
+
+        for candidate in diskImageRestoreCandidates.values {
+            let hostVolume = mountedVolumeByID[candidate.hostVolumeID]
+            guard VolumeOperationOutcomePolicy.shouldStartDiskImageRestore(
+                taskPending: pendingDiskImageRestoreTasks[candidate.id] != nil,
+                attemptedReadinessGeneration: diskImageRestoreAttemptGeneration[candidate.id],
+                currentReadinessGeneration: mountReadinessGeneration,
+                hostAvailable: hostVolume != nil,
+                isReadyToMount: isReadyToMount,
+                ejectModeEnabled: Preference.ejectInsteadOfUnmount
+            ), let hostVolume else {
+                continue
+            }
+
+            diskImageRestoreAttemptGeneration[candidate.id] = mountReadinessGeneration
+            Log.volumeOperations.log(
+                "Disk image restore candidate released; imageBSDName=\(candidate.id); hostBSDName=\(hostVolume.bsdName)"
+            )
+            scheduleDiskImageRestore(candidate: candidate, hostVolume: hostVolume)
+        }
+    }
+
+    /// Returns whether one image restore workflow still owns valid work.
+    private func canContinueDiskImageRestore(candidateID: String, workflowID: UUID) -> Bool {
+        !Task.isCancelled
+            && pendingDiskImageRestoreTasks[candidateID]?.workflowID == workflowID
+            && diskImageRestoreCandidates[candidateID] != nil
+            && isReadyToMount
+            && !Preference.ejectInsteadOfUnmount
+    }
+
+    /// Schedules one disk image attach operation with bounded retries for noninteractive images.
+    private func scheduleDiskImageRestore(
+        candidate: DiskImageRestoreCandidate,
+        hostVolume: Volume
+    ) {
+        guard pendingDiskImageRestoreTasks[candidate.id] == nil else {
+            return
+        }
+
+        let workflowID = UUID()
+        let task = Task { @MainActor [weak self] in
+            guard let self else {
+                return
+            }
+            defer {
+                if self.pendingDiskImageRestoreTasks[candidate.id]?.workflowID == workflowID {
+                    self.pendingDiskImageRestoreTasks.removeValue(forKey: candidate.id)
+                }
+            }
+
+            var attemptIndex = 0
+            while self.canContinueDiskImageRestore(candidateID: candidate.id, workflowID: workflowID) {
+                let currentMountedVolumes = Volume.mountedVolumes()
+                guard let currentHostVolume = currentMountedVolumes.first(where: {
+                    $0.id == candidate.hostVolumeID
+                }) else {
+                    Log.volumeOperations.info(
+                        "Disk image restore deferred because host is unavailable; imageBSDName=\(candidate.id); hostBSDName=\(hostVolume.bsdName)"
+                    )
+                    return
+                }
+
+                let backingFileURL = currentHostVolume.url.appendingPathComponent(
+                    candidate.relativeBackingPath,
+                    isDirectory: false
+                )
+                let result = await DiskImageOperator.attach(
+                    backingFileURL: backingFileURL,
+                    isWritable: candidate.isWritable
+                )
+
+                guard self.canContinueDiskImageRestore(
+                    candidateID: candidate.id,
+                    workflowID: workflowID
+                ) else {
+                    return
+                }
+
+                let mountedVolumesAfterAttach = Volume.mountedVolumes()
+                let mountedVolumeIDs = Set(mountedVolumesAfterAttach.map(\.id))
+                let mountedVolumesFromAttachedDevices = mountedVolumesAfterAttach.count { volume in
+                    volume.category == .diskImage
+                        && (result.deviceBSDNames.contains(volume.bsdName)
+                            || result.deviceBSDNames.contains(volume.wholeDiskBSDName))
+                }
+                let restoredExpectedVolumes = VolumeOperationOutcomePolicy.didRestoreDiskImageVolumes(
+                    attachSucceeded: result.success,
+                    expectedVolumeIDs: candidate.mountedVolumeIDs,
+                    mountedVolumeIDs: mountedVolumeIDs,
+                    mountedVolumeCountFromAttachedDevices: mountedVolumesFromAttachedDevices
+                )
+
+                if restoredExpectedVolumes {
+                    self.diskImageRestoreCandidates.removeValue(forKey: candidate.id)
+                    self.diskImageRestoreAttemptGeneration.removeValue(forKey: candidate.id)
+                    let attachedBSDNames = result.deviceBSDNames.sorted().joined(separator: ",")
+                    Log.volumeOperations.log(
+                        "Disk image restore finished; imageBSDName=\(candidate.id); attachedBSDNames=\(attachedBSDNames); restoredVolumeCount=\(candidate.mountedVolumeIDs.count)"
+                    )
+                    self.reconcileDiskImageRestoreCandidates()
+                    return
+                }
+
+                if result.success {
+                    Log.volumeOperations.error(
+                        "Disk image attach completed without restoring every expected volume; imageBSDName=\(candidate.id); expectedVolumeCount=\(candidate.mountedVolumeIDs.count)"
+                    )
+                } else {
+                    Log.volumeOperations.error(
+                        "Disk image restore failed; imageBSDName=\(candidate.id); encrypted=\(candidate.isEncrypted)"
+                    )
+                }
+
+                guard let retryDelay = VolumeOperationOutcomePolicy.diskImageRestoreRetryDelay(
+                          isEncrypted: candidate.isEncrypted,
+                          afterFailedAttemptAt: attemptIndex
+                      ) else {
+                    if candidate.isEncrypted {
+                        Log.volumeOperations.info(
+                            "Encrypted disk image restore deferred until a later readiness pass; imageBSDName=\(candidate.id)"
+                        )
+                    } else {
+                        Log.volumeOperations.warning(
+                            "Disk image restore retry limit reached; imageBSDName=\(candidate.id)"
+                        )
+                    }
+                    return
+                }
+
+                let retryNumber = attemptIndex + 1
+                attemptIndex += 1
+                Log.volumeOperations.info(
+                    "Scheduling disk image restore retry \(retryNumber)/\(VolumeOperationOutcomePolicy.automaticRemountRetryDelays.count); imageBSDName=\(candidate.id)"
+                )
+
+                do {
+                    try await Task.sleep(for: retryDelay)
+                } catch {
+                    Log.volumeOperations.info(
+                        "Disk image restore retry cancelled; imageBSDName=\(candidate.id)"
+                    )
+                    return
+                }
+            }
+        }
+
+        pendingDiskImageRestoreTasks[candidate.id] = PendingDiskImageRestoreTask(
+            workflowID: workflowID,
+            task: task
+        )
     }
 
     /// Returns whether the current mounted-volume inventory includes a volume identifier.
@@ -620,8 +955,11 @@ final class ActivityController {
     }
 
     /// Attempts to unlock and mount an encrypted APFS volume using Keychain first, then a user prompt.
-    private func unlockEncryptedVolume(for volume: Volume) async -> EncryptedVolumeUnlockOutcome {
-        guard !Preference.ejectInsteadOfUnmount, !Task.isCancelled else {
+    private func unlockEncryptedVolume(
+        for volume: Volume,
+        workflowID: UUID
+    ) async -> EncryptedVolumeUnlockOutcome {
+        guard canContinueMountWorkflow(for: volume.id, workflowID: workflowID) else {
             return .deferred
         }
 
@@ -638,7 +976,7 @@ final class ActivityController {
             if let savedPassword = try encryptedVolumeCredentialStore.password(for: volume.id) {
                 Log.volumeOperations.log("Encrypted APFS fallback selected; source=saved_credential; \(volume.logLabel)")
 
-                switch await encryptedUnlockContinuation(for: volume) {
+                switch await encryptedUnlockContinuation(for: volume, workflowID: workflowID) {
                 case .attemptUnlock:
                     break
                 case .attemptNormalMount:
@@ -652,32 +990,57 @@ final class ActivityController {
                     password: savedPassword
                 )
 
+                guard isCurrentMountWorkflow(for: volume.id, workflowID: workflowID) else {
+                    return .deferred
+                }
+
                 switch result {
                 case .success:
                     return .succeeded
                 case .invalidPassword:
+                    guard canContinueMountWorkflow(for: volume.id, workflowID: workflowID) else {
+                        return .deferred
+                    }
                     Log.volumeOperations.warning("Saved encrypted APFS password was rejected for \(volume.logLabel)")
                     deleteEncryptedVolumePassword(for: volume)
-                    return await promptForEncryptedVolumePassword(for: volume)
+                    return await promptForEncryptedVolumePassword(for: volume, workflowID: workflowID)
                 case .failed(let message):
+                    guard canContinueMountWorkflow(for: volume.id, workflowID: workflowID) else {
+                        return .deferred
+                    }
                     showEncryptedVolumeUnlockFailure(for: volume, details: message)
                     return .failed
                 }
             }
         } catch {
+            guard canContinueMountWorkflow(for: volume.id, workflowID: workflowID) else {
+                return .deferred
+            }
             Log.volumeOperations.error(error, message: "Encrypted APFS password could not be read from Keychain for \(volume.logLabel)")
-            return await promptForEncryptedVolumePassword(for: volume)
+            return await promptForEncryptedVolumePassword(for: volume, workflowID: workflowID)
         }
 
-        return await promptForEncryptedVolumePassword(for: volume)
+        return await promptForEncryptedVolumePassword(for: volume, workflowID: workflowID)
     }
 
     /// Prompts for an encrypted APFS password until unlock succeeds or the user ends the recovery cycle.
-    private func promptForEncryptedVolumePassword(for volume: Volume) async -> EncryptedVolumeUnlockOutcome {
+    private func promptForEncryptedVolumePassword(
+        for volume: Volume,
+        workflowID: UUID
+    ) async -> EncryptedVolumeUnlockOutcome {
         Log.volumeOperations.log("Encrypted APFS fallback selected; source=prompt; \(volume.logLabel)")
         while !Preference.ejectInsteadOfUnmount {
+            guard canContinueMountWorkflow(for: volume.id, workflowID: workflowID) else {
+                return .deferred
+            }
+
             Log.volumeOperations.log("Encrypted APFS password prompt presented for \(volume.logLabel)")
             let outcome = encryptedVolumePasswordPrompt.requestPassword(for: volume)
+
+            guard canContinueMountWorkflow(for: volume.id, workflowID: workflowID) else {
+                Log.volumeOperations.info("Stale encrypted APFS password prompt response ignored for \(volume.logLabel)")
+                return .deferred
+            }
 
             switch outcome {
             case .notNow:
@@ -686,7 +1049,7 @@ final class ActivityController {
             case .unlock(let response):
                 Log.volumeOperations.info("Encrypted APFS password prompt action selected; action=unlock; saveRequested=\(response.shouldSaveInKeychain); \(volume.logLabel)")
 
-                switch await encryptedUnlockContinuation(for: volume) {
+                switch await encryptedUnlockContinuation(for: volume, workflowID: workflowID) {
                 case .attemptUnlock:
                     break
                 case .attemptNormalMount:
@@ -702,6 +1065,10 @@ final class ActivityController {
                     password: response.password
                 )
 
+                guard isCurrentMountWorkflow(for: volume.id, workflowID: workflowID) else {
+                    return .deferred
+                }
+
                 switch result {
                 case .success:
                     updateEncryptedVolumePassword(
@@ -711,8 +1078,14 @@ final class ActivityController {
                     )
                     return .succeeded
                 case .invalidPassword:
+                    guard canContinueMountWorkflow(for: volume.id, workflowID: workflowID) else {
+                        return .deferred
+                    }
                     Log.volumeOperations.warning("Entered encrypted APFS password was rejected for \(volume.logLabel)")
                 case .failed(let message):
+                    guard canContinueMountWorkflow(for: volume.id, workflowID: workflowID) else {
+                        return .deferred
+                    }
                     showEncryptedVolumeUnlockFailure(for: volume, details: message)
                     return .failed
                 }
@@ -724,17 +1097,20 @@ final class ActivityController {
 
     /// Revalidates the candidate and live lock state before invoking encrypted APFS unlock handling.
     private func encryptedUnlockContinuation(
-        for volume: Volume
+        for volume: Volume,
+        workflowID: UUID
     ) async -> VolumeOperationOutcomePolicy.EncryptedAPFSUnlockContinuation {
-        guard !Preference.ejectInsteadOfUnmount,
-              isReadyToMount,
-              hasRemountCandidate(withID: volume.id) else {
+        guard canContinueMountWorkflow(for: volume.id, workflowID: workflowID) else {
             return .deferUntilLater
         }
 
         let lockState = await encryptedVolumeLockStateProbe.lockState(
             request: APFSVolumeLockStateProbe.Request(volume: volume)
         )
+
+        guard canContinueMountWorkflow(for: volume.id, workflowID: workflowID) else {
+            return .deferUntilLater
+        }
 
         return VolumeOperationOutcomePolicy.encryptedAPFSUnlockContinuation(
             candidateExists: hasRemountCandidate(withID: volume.id),
@@ -899,64 +1275,206 @@ final class ActivityController {
 
     /// Handles all enabled volumes using the configured operation and waits for every callback.
     private func handleEnabledVolumesAndWait() async -> DiskOperationBatchResult {
-        let enabledVolumes = Volume.mountedVolumes().filter { $0.enabled }
+        let mountedVolumes = Volume.mountedVolumes()
+        let enabledVolumes = mountedVolumes.filter { $0.enabled }
 
         guard !Preference.ejectInsteadOfUnmount else {
             clearRemountStateForEjectMode()
-            let representatives = Volume.uniqueWholeDiskRepresentatives(from: enabledVolumes)
-            Log.volumeOperations.log("System sleep eject batch started: \(representatives.count) whole disk(s) for \(enabledVolumes.count) enabled volume(s)")
+            Log.volumeOperations.log("System sleep eject batch started for \(enabledVolumes.count) enabled volume(s)")
 
-            return await performDiskOperationBatch(volumes: representatives) { volume, completion in
-                self.requestEject(for: volume, completion: completion)
-            }
+            return await performDiskOperationBatch(
+                mountedVolumes: mountedVolumes,
+                volumes: enabledVolumes,
+                operationKind: .eject,
+                createImageRestoreCandidates: false
+            )
         }
 
         mergeRemountCandidates(with: enabledVolumes, reason: "Starting new system sleep unmount batch")
 
-        return await performDiskOperationBatch(volumes: enabledVolumes) { volume, completion in
-            self.requestUnmount(for: volume, completion: completion)
-        }
+        return await performDiskOperationBatch(
+            mountedVolumes: mountedVolumes,
+            volumes: enabledVolumes,
+            operationKind: .unmount,
+            createImageRestoreCandidates: true
+        )
     }
 
-    /// Performs one asynchronous disk operation per volume and summarizes callback results.
+    /// Performs selected disk operations as soon as their enabled image prerequisites complete.
     private func performDiskOperationBatch(
+        mountedVolumes: [Volume],
         volumes: [Volume],
-        operation: (Volume, @escaping (Bool) -> Void) -> Void
+        operationKind: DiskImageOperationDependencyPlanner.Operation,
+        createImageRestoreCandidates: Bool
     ) async -> DiskOperationBatchResult {
         guard !volumes.isEmpty else {
             return DiskOperationBatchResult(requestedCount: 0, succeededCount: 0)
         }
 
-        return await withCheckedContinuation { continuation in
-            var pendingCallbacks = volumes.count
-            var succeededCount = 0
-            var didResume = false
+        let physicalRequests = operationKind == .eject
+            ? volumes.filter { $0.category != .diskImage }.map {
+                PhysicalEjectTargetResolver.Request(volumeID: $0.id, bsdName: $0.bsdName)
+            }
+            : []
 
-            func completeIfNeeded() {
-                guard !didResume, pendingCallbacks == 0 else {
+        async let physicalResolutionTask = PhysicalEjectTargetResolver.resolve(requests: physicalRequests)
+
+        let attachments: [DiskImageDependencyResolver.Attachment]
+        if mountedVolumes.contains(where: { $0.category == .diskImage }) {
+            let mountedVolumeSnapshots = mountedVolumes.map(
+                DiskImageDependencyResolver.VolumeSnapshot.init
+            )
+            switch await DiskImageDependencyResolver.resolve(
+                mountedVolumes: mountedVolumeSnapshots
+            ) {
+            case .success(let resolvedAttachments):
+                attachments = resolvedAttachments
+            case .failure:
+                attachments = []
+                Log.volumeOperations.warning(
+                    "Disk image attachment discovery failed; operation=\(operationKind.rawValue); fallback=safe_resolved_operations"
+                )
+            }
+        } else {
+            attachments = []
+        }
+
+        let physicalResolution = await physicalResolutionTask
+        let volumeByID = Dictionary(uniqueKeysWithValues: mountedVolumes.map { ($0.id, $0) })
+        let attachmentByRootBSDName = Dictionary(
+            uniqueKeysWithValues: attachments.map { ($0.rootBSDName, $0) }
+        )
+
+        for (volumeID, targets) in physicalResolution.targetsByVolumeID {
+            guard let volume = volumeByID[volumeID] else {
+                continue
+            }
+            for target in targets.sorted() {
+                Log.volumeOperations.log(
+                    "Physical eject target resolved; sourceBSDName=\(volume.bsdName); wholeDiskBSDName=\(target)"
+                )
+            }
+        }
+
+        for volumeID in physicalResolution.unresolvedVolumeIDs {
+            guard let volume = volumeByID[volumeID] else {
+                continue
+            }
+            Log.volumeOperations.warning(
+                "Physical eject target could not be resolved; sourceBSDName=\(volume.bsdName); operation=eject"
+            )
+        }
+
+        if createImageRestoreCandidates {
+            let selectedVolumeIDs = Set(volumes.map(\.id))
+            for attachment in attachments where !attachment.supportsAutomaticRestore {
+                guard attachment.mountedVolumeIDs.contains(where: selectedVolumeIDs.contains),
+                      let backingVolumeURL = attachment.backingVolumeURL,
+                      let hostVolume = mountedVolumes.first(where: {
+                          $0.url.standardizedFileURL == backingVolumeURL.standardizedFileURL
+                      }), selectedVolumeIDs.contains(hostVolume.id) else {
+                    continue
+                }
+                Log.volumeOperations.warning(
+                    "Disk image automatic detach skipped because restoration is not reproducible; imageBSDName=\(attachment.rootBSDName); hostBSDName=\(hostVolume.bsdName); fallback=volume_unmount"
+                )
+            }
+        }
+
+        let plan = DiskImageOperationDependencyPlanner.makePlan(
+            mountedVolumes: mountedVolumes,
+            targetVolumes: volumes,
+            attachments: attachments,
+            physicalEjectTargetsByVolumeID: physicalResolution.targetsByVolumeID,
+            operation: operationKind,
+            requiresAutomaticRestore: createImageRestoreCandidates
+        )
+
+        for dependency in plan.dependencies {
+            Log.volumeOperations.log(
+                "Volume operation dependency selected; operation=\(operationKind.rawValue); prerequisiteBSDName=\(dependency.prerequisiteBSDName); hostBSDName=\(dependency.hostBSDName)"
+            )
+        }
+
+        for uncheckedImage in plan.uncheckedImages {
+            Log.volumeOperations.warning(
+                "Enabled host contains a mounted disk image that is not enabled; operation=\(operationKind.rawValue); imageBSDName=\(uncheckedImage.imageBSDName); hostBSDName=\(uncheckedImage.hostBSDName); proceedingWithoutDependency=true"
+            )
+        }
+
+        let targetByID = Dictionary(uniqueKeysWithValues: plan.targets.map { ($0.id, $0) })
+        let targetIDs = plan.targets.map(\.id)
+
+        let result = await VolumeOperationBatchScheduler.perform(
+            targetIDs: targetIDs,
+            prerequisitesByTarget: plan.prerequisitesByTarget,
+            operation: { targetID, completion in
+                guard let target = targetByID[targetID] else {
+                    Log.volumeOperations.fault(
+                        "Disk operation target missing from batch; operation=\(operationKind.rawValue)"
+                    )
+                    completion(false)
                     return
                 }
-                didResume = true
-                continuation.resume(returning: DiskOperationBatchResult(requestedCount: volumes.count, succeededCount: succeededCount))
-            }
 
-            for volume in volumes {
-                operation(volume) { success in
-                    if success {
-                        succeededCount += 1
+                switch target {
+                case .unmount(let volumeID, _):
+                    guard let volume = volumeByID[volumeID] else {
+                        Log.volumeOperations.fault(
+                            "Unmount target volume missing from batch; operation=\(operationKind.rawValue)"
+                        )
+                        completion(false)
+                        return
                     }
-                    pendingCallbacks -= 1
-                    completeIfNeeded()
+                    self.requestUnmount(for: volume, completion: completion)
+                case .detach(let rootBSDName):
+                    guard let attachment = attachmentByRootBSDName[rootBSDName] else {
+                        Log.volumeOperations.fault(
+                            "Disk image attachment missing from batch; imageBSDName=\(rootBSDName)"
+                        )
+                        completion(false)
+                        return
+                    }
+                    self.requestDetach(
+                        attachment: attachment,
+                        mountedVolumes: mountedVolumes,
+                        createRestoreCandidate: createImageRestoreCandidates,
+                        completion: completion
+                    )
+                case .eject(let wholeDiskBSDName):
+                    self.requestPhysicalEject(
+                        wholeDiskBSDName: wholeDiskBSDName,
+                        completion: completion
+                    )
+                case .unavailable(_, let bsdName):
+                    Log.volumeOperations.error(
+                        "Selected disk operation target unavailable; operation=\(operationKind.rawValue); bsdName=\(bsdName)"
+                    )
+                    completion(false)
                 }
+            },
+            dependenciesDidResolve: { targetID, succeededCount, prerequisiteCount in
+                let targetBSDName = targetByID[targetID]?.logBSDName ?? "unknown"
+                Log.volumeOperations.log(
+                    "Volume operation host released; operation=\(operationKind.rawValue); hostBSDName=\(targetBSDName); succeededPrerequisiteCount=\(succeededCount); prerequisiteCount=\(prerequisiteCount)"
+                )
+            },
+            invalidPlanFallback: {
+                Log.volumeOperations.warning("Disk image dependency graph invalid; operation=\(operationKind.rawValue); fallback=concurrent")
             }
+        )
 
-            completeIfNeeded()
-        }
+        return DiskOperationBatchResult(
+            requestedCount: result.requestedCount,
+            succeededCount: result.succeededCount
+        )
     }
 
-    /// Enqueues a routed eject request for one whole disk and tracks in-flight state.
-    private func requestEject(for volume: Volume, completion: @escaping (Bool) -> Void) {
-        let wholeDiskBSDName = volume.wholeDiskBSDName
+    /// Enqueues a routed eject request for one resolved physical whole disk.
+    private func requestPhysicalEject(
+        wholeDiskBSDName: String,
+        completion: @escaping (Bool) -> Void
+    ) {
         pendingEjectCompletions[wholeDiskBSDName, default: []].append(completion)
 
         guard inFlightEjects.insert(wholeDiskBSDName).inserted else {
@@ -964,11 +1482,11 @@ final class ActivityController {
             return
         }
 
-        Log.volumeOperations.log("Eject request scheduled: wholeDiskBSDName=\(wholeDiskBSDName); \(volume.logLabel)")
+        Log.volumeOperations.log("Physical eject request scheduled: wholeDiskBSDName=\(wholeDiskBSDName)")
         VolumeOperationRouter.shared.eject(
-            volumeUUID: volume.diskUUID.map { $0 as NSUUID },
-            volumeName: volume.name,
-            bsdName: volume.bsdName,
+            volumeUUID: nil,
+            volumeName: "",
+            bsdName: wholeDiskBSDName,
             forceUnmount: Preference.forceUnmount
         ) { [weak self] success, _, _ in
             Task { @MainActor [weak self] in
@@ -981,6 +1499,70 @@ final class ActivityController {
                 let completions = self.pendingEjectCompletions.removeValue(forKey: wholeDiskBSDName) ?? []
                 completions.forEach { $0(success) }
             }
+        }
+    }
+
+    /// Detaches one image attachment and records an automatic restore candidate after success.
+    private func requestDetach(
+        attachment: DiskImageDependencyResolver.Attachment,
+        mountedVolumes: [Volume],
+        createRestoreCandidate: Bool,
+        completion: @escaping (Bool) -> Void
+    ) {
+        let force = Preference.forceUnmount
+        Log.volumeOperations.log(
+            "Disk image detach scheduled; imageBSDName=\(attachment.rootBSDName); force=\(force)"
+        )
+
+        Task { @MainActor [weak self] in
+            let result = await DiskImageOperator.detach(
+                rootBSDName: attachment.rootBSDName,
+                force: force
+            )
+
+            guard let self else {
+                completion(result.success)
+                return
+            }
+
+            if result.success {
+                Log.volumeOperations.log(
+                    "Disk image detach finished; imageBSDName=\(attachment.rootBSDName)"
+                )
+
+                if createRestoreCandidate,
+                   let backingVolumeURL = attachment.backingVolumeURL,
+                   let relativeBackingPath = attachment.relativeBackingPath,
+                   let hostVolume = mountedVolumes.first(where: {
+                       $0.url.standardizedFileURL == backingVolumeURL.standardizedFileURL
+                   }) {
+                    let candidate = DiskImageRestoreCandidate(
+                        id: attachment.rootBSDName,
+                        hostVolumeID: hostVolume.id,
+                        relativeBackingPath: relativeBackingPath,
+                        isWritable: attachment.isWritable,
+                        isEncrypted: attachment.isEncrypted,
+                        mountedVolumeIDs: attachment.mountedVolumeIDs
+                    )
+                    self.diskImageRestoreCandidates[candidate.id] = candidate
+                    self.diskImageRestoreAttemptGeneration.removeValue(forKey: candidate.id)
+
+                    for volumeID in attachment.mountedVolumeIDs {
+                        self.cancelPendingMountTask(for: volumeID)
+                        self.removeRemountCandidate(withID: volumeID)
+                    }
+
+                    Log.volumeOperations.log(
+                        "Disk image restore candidate added; imageBSDName=\(attachment.rootBSDName); hostBSDName=\(hostVolume.bsdName); mountedVolumeCount=\(attachment.mountedVolumeIDs.count)"
+                    )
+                }
+            } else {
+                Log.volumeOperations.error(
+                    "Disk image detach failed; imageBSDName=\(attachment.rootBSDName); force=\(force)"
+                )
+            }
+
+            completion(result.success)
         }
     }
 

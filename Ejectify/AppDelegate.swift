@@ -77,37 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Handles all enabled volumes using the configured user-initiated action.
     func performManualUnmountAll() {
-        let enabledVolumes = Volume.mountedVolumes().filter(\.enabled)
-
-        guard !Preference.ejectInsteadOfUnmount else {
-            activityController?.clearRemountStateForEjectMode()
-            let representatives = Volume.uniqueWholeDiskRepresentatives(from: enabledVolumes)
-            Log.app.log("Manual eject-all triggered: \(representatives.count) whole disk(s) for \(enabledVolumes.count) enabled volume(s)")
-
-            for volume in representatives {
-                VolumeOperationRouter.shared.eject(
-                    volumeUUID: volume.diskUUID.map { $0 as NSUUID },
-                    volumeName: volume.name,
-                    bsdName: volume.bsdName,
-                    forceUnmount: Preference.forceUnmount
-                ) { _, _, _ in }
-            }
-
-            statusBar?.refreshMenu()
-            return
-        }
-
-        Log.app.log("Manual unmount-all triggered: \(enabledVolumes.count) enabled volumes")
-
-        for volume in enabledVolumes {
-            VolumeOperationRouter.shared.unmount(
-                volumeUUID: volume.diskUUID.map { $0 as NSUUID },
-                volumeName: volume.name,
-                bsdName: volume.bsdName,
-                force: Preference.forceUnmount
-            ) { _, _, _ in }
-        }
-
+        activityController?.performManualVolumeOperation()
         statusBar?.refreshMenu()
     }
 

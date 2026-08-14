@@ -4,6 +4,7 @@
 
 - Added an opt-in whole-disk eject mode for automatically and manually ejecting selected devices without attempting to remount them, including forced-unmount preparation when Force Unmount is enabled.
 - Added native-first unlocking and remounting of encrypted APFS volumes, with an optional Ejectify Keychain password fallback that can be disabled from the menu.
+- Fixed handling managed volumes that contain selected disk images by detaching the images before their host volume, ejecting the real physical device behind APFS, and restoring detached images after wake in unmount mode.
 
 ## 2.0.7
 
