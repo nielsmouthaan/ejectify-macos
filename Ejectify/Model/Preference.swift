@@ -61,7 +61,7 @@ enum Preference {
         }
     }
 
-    /// Controls whether unmount and eject requests should use diskutil's force option.
+    /// Controls whether unmount and eject preparation may force mounted volumes to unmount.
     static var forceUnmount: Bool {
         get {
             return UserDefaults.standard.bool(forKey: "preference.forceUnmount")
@@ -83,7 +83,7 @@ enum Preference {
         }
     }
 
-    /// Controls whether automatic and manual handling passes selected volumes to diskutil eject instead of unmounting them.
+    /// Controls whether automatic and manual handling ejects the complete device containing a selected volume instead of only unmounting the volume.
     static var ejectInsteadOfUnmount: Bool {
         get {
             UserDefaults.standard.bool(forKey: "preference.ejectInsteadOfUnmount")

@@ -13,7 +13,7 @@ enum VolumeOperationOutcomePolicy {
     /// Represents one immediate automatic remount attempt before retry policy is applied.
     enum AutomaticRemountAttemptResult: Equatable, Sendable {
         case mountSucceeded
-        case mountFailed(outcome: DiskutilOperator.Outcome)
+        case mountFailed(outcome: DiskArbitrationVolumeOperator.Outcome)
     }
 
     /// Describes how the automatic remount workflow should proceed after one attempt.
@@ -49,7 +49,7 @@ enum VolumeOperationOutcomePolicy {
                 return .terminalFailure
             case .succeeded:
                 return .succeeded
-            case .failed, .timedOut, .launchFailed, .targetUnavailable:
+            case .failed, .timedOut, .targetUnavailable:
                 return .retryableFailure
             }
         }

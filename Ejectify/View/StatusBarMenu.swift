@@ -436,15 +436,14 @@ final class StatusBarMenu: NSMenu {
     @MainActor
     @objc private func muteNotificationsClicked(menuItem: NSMenuItem) {
         let shouldMute = toggledValue(for: menuItem.state)
-        VolumeOperationRouter.shared.setEjectNotificationsMuted(shouldMute) { [weak self] success, details in
+        VolumeOperationRouter.shared.setEjectNotificationsMuted(shouldMute) { [weak self] success, _ in
             guard let self else {
                 return
             }
 
             guard success else {
                 showPermissionAlert(
-                    messageText: shouldMute ? String(localized: "Could not mute notifications") : String(localized: "Could not unmute notifications"),
-                    informativeText: details
+                    messageText: shouldMute ? String(localized: "Could not mute notifications") : String(localized: "Could not unmute notifications")
                 )
                 updateMenu()
                 return

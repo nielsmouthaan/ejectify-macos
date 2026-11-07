@@ -7,7 +7,7 @@
 
 import Foundation
 
-/// Implements authenticated privileged endpoints for fixed diskutil and notification-muting operations.
+/// Implements authenticated privileged endpoints for volume and notification-muting operations.
 final class PrivilegedDiskService: NSObject, PrivilegedDiskServiceProtocol {
 
     /// Stores XPC replies so they can cross sendable dispatch boundaries.
@@ -37,31 +37,50 @@ final class PrivilegedDiskService: NSObject, PrivilegedDiskServiceProtocol {
         }
     }
 
-    /// Queue used to execute diskutil requests concurrently.
+    /// Queue used to execute independent volume requests concurrently.
     private let operationQueue = DispatchQueue(
-        label: "nl.nielsmouthaan.Ejectify.PrivilegedHelper.Diskutil",
+        label: "nl.nielsmouthaan.Ejectify.PrivilegedHelper.VolumeOperations",
         qos: .userInitiated,
         attributes: .concurrent
     )
 
-    /// Reports support for the current fixed diskutil protocol.
+    /// Reports support for the current volume-operation protocol.
     func capabilityVersion(withReply reply: @escaping (Int) -> Void) {
-        reply(PrivilegedHelperConfiguration.diskutilCapabilityVersion)
+        reply(PrivilegedHelperConfiguration.volumeOperationCapabilityVersion)
     }
 
-    /// Runs diskutil mount for one validated volume identity.
+    /// Mounts one validated volume identity through Disk Arbitration.
     func mount(volumeUUID: NSUUID?, volumeName _: String, bsdName: String, withReply reply: @escaping (Bool, String?, Int32) -> Void) {
         perform(operation: .mount, identityUUID: volumeUUID.map { $0 as UUID }, bsdName: bsdName, reply: reply)
     }
 
-    /// Runs diskutil unmount for one validated volume identity.
+    /// Unmounts one validated volume identity through Disk Arbitration.
     func unmount(volumeUUID: NSUUID?, volumeName _: String, bsdName: String, force: Bool, withReply reply: @escaping (Bool, String?, Int32) -> Void) {
         perform(operation: .unmount(force: force), identityUUID: volumeUUID.map { $0 as UUID }, bsdName: bsdName, reply: reply)
     }
 
-    /// Runs diskutil eject for one validated volume identity.
+    /// Ejects one validated device tree through Disk Arbitration.
     func eject(volumeUUID: NSUUID?, volumeName _: String, bsdName: String, forceUnmount: Bool, withReply reply: @escaping (Bool, String?, Int32) -> Void) {
         perform(operation: .eject(force: forceUnmount), identityUUID: volumeUUID.map { $0 as UUID }, bsdName: bsdName, reply: reply)
+    }
+
+    /// Revalidates identity and reads mount state in the privileged execution location.
+    func mountedState(volumeUUID: NSUUID?, bsdName: String, withReply reply: @escaping @Sendable (Bool, Bool) -> Void) {
+        let identityUUID = volumeUUID.map { $0 as UUID }
+        guard DiskutilOperator.isValidBSDName(bsdName) else {
+            Log.privilegedHelper.error("Rejected mount-state request with invalid BSD target")
+            reply(false, false)
+            return
+        }
+        operationQueue.async {
+            let mounted = DiskArbitrationVolumeOperator.mountedState(identityUUID: identityUUID, bsdName: bsdName)
+            if mounted == nil {
+                Log.privilegedHelper.warning("Mount-state query unavailable; \(VolumeLogLabelFormatter.label(uuid: identityUUID, bsdName: bsdName))")
+            } else {
+                Log.privilegedHelper.info("Mount-state query completed; mounted=\(mounted == true); \(VolumeLogLabelFormatter.label(uuid: identityUUID, bsdName: bsdName))")
+            }
+            reply(mounted != nil, mounted == true)
+        }
     }
 
     /// Reads encrypted APFS lock state through the shared diskutil operator.
@@ -158,34 +177,35 @@ final class PrivilegedDiskService: NSObject, PrivilegedDiskServiceProtocol {
         exit(EXIT_SUCCESS)
     }
 
-    /// Executes one fixed diskutil mutation and returns the compatible XPC reply.
+    /// Executes one volume mutation and returns the compatible XPC reply.
     private func perform(
-        operation: DiskutilOperator.Operation,
+        operation: DiskArbitrationVolumeOperator.Operation,
         identityUUID: UUID?,
         bsdName: String,
         reply: @escaping (Bool, String?, Int32) -> Void
     ) {
         let replyBox = OperationReplyBox(reply: reply)
         guard DiskutilOperator.isValidBSDName(bsdName) else {
-            Log.privilegedHelper.error("Rejected diskutil request with invalid BSD target")
-            reply(false, DiskutilOperator.Outcome.invalidTarget.rawValue, Int32.min)
+            Log.privilegedHelper.error("Rejected volume operation with invalid BSD target")
+            reply(false, DiskArbitrationVolumeOperator.Outcome.invalidTarget.rawValue, Int32.min)
             return
         }
 
         let label = VolumeLogLabelFormatter.label(uuid: identityUUID, bsdName: bsdName)
         operationQueue.async {
-            let result = DiskutilOperator.perform(
+            DiskArbitrationVolumeOperator.perform(
                 identityUUID: identityUUID,
                 bsdName: bsdName,
                 operation: operation
-            )
-            let details = "operation=\(operation.operationName); force=\(operation.isForced); outcome=\(result.outcome.rawValue); exitCode=\(result.exitCode.map(String.init) ?? "none"); terminationReason=\(result.terminationReason.rawValue); durationMilliseconds=\(result.durationMilliseconds); timeout=\(result.timedOut); \(label)"
-            if result.success {
-                Log.privilegedHelper.log("diskutil operation completed; \(details)")
-            } else {
-                Log.privilegedHelper.error("diskutil operation failed; \(details)")
+            ) { result in
+                let details = "operation=\(operation.operationName); force=\(operation.isForced); outcome=\(result.outcome.rawValue); diskArbitrationStatus=\(result.status.map(String.init) ?? "none"); durationMilliseconds=\(result.durationMilliseconds); timeout=\(result.timedOut); \(label)"
+                if result.success {
+                    Log.privilegedHelper.log("Volume operation completed; \(details)")
+                } else {
+                    Log.privilegedHelper.error("Volume operation failed; \(details)")
+                }
+                replyBox.reply(result.success, result.outcome.rawValue, result.status ?? Int32.min)
             }
-            replyBox.reply(result.success, result.outcome.rawValue, result.exitCode ?? Int32.min)
         }
     }
 }

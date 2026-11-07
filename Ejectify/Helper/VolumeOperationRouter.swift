@@ -23,10 +23,10 @@ enum VolumeOperationTrigger: String, Sendable {
     case encryptedRecovery
 }
 
-/// Routes diskutil operations through a compatible helper when enabled, switching later requests to local execution after XPC failure.
+/// Routes volume operations through a compatible helper when enabled, switching later requests to local execution after XPC failure.
 final class VolumeOperationRouter: @unchecked Sendable {
 
-    /// Describes where diskutil is currently executed.
+    /// Describes where volume operations are currently executed.
     enum ExecutionMode: String {
         case local
         case privilegedHelper
@@ -34,7 +34,7 @@ final class VolumeOperationRouter: @unchecked Sendable {
 
     /// Semantic mutation result exposed without process details owned by another executable.
     struct MutationResult: Equatable, Sendable {
-        let outcome: DiskutilOperator.Outcome
+        let outcome: DiskArbitrationVolumeOperator.Outcome
 
         /// Whether the requested semantic state was reached.
         var success: Bool {
@@ -54,7 +54,7 @@ final class VolumeOperationRouter: @unchecked Sendable {
     }
 
     /// Resumes an async operation no more than once across competing XPC callbacks.
-    private final class ContinuationGate<Value: Sendable>: @unchecked Sendable {
+    final class ContinuationGate<Value: Sendable>: @unchecked Sendable {
         private let lock = NSLock()
         private var continuation: CheckedContinuation<Value, Never>?
 
@@ -62,13 +62,15 @@ final class VolumeOperationRouter: @unchecked Sendable {
             self.continuation = continuation
         }
 
-        func resume(returning value: Value) {
+        @discardableResult
+        func resume(returning value: Value) -> Bool {
             let continuation = lock.withLock {
                 let current = self.continuation
                 self.continuation = nil
                 return current
             }
             continuation?.resume(returning: value)
+            return continuation != nil
         }
     }
 
@@ -107,9 +109,9 @@ final class VolumeOperationRouter: @unchecked Sendable {
         }
     }
 
-    /// Queue used by direct local diskutil operations.
+    /// Queue used by direct local volume operations.
     private let localOperationQueue = DispatchQueue(
-        label: "nl.nielsmouthaan.Ejectify.LocalDiskutil",
+        label: "nl.nielsmouthaan.Ejectify.LocalVolumeOperations",
         qos: .userInitiated,
         attributes: .concurrent
     )
@@ -146,7 +148,7 @@ final class VolumeOperationRouter: @unchecked Sendable {
         executionMode == .privilegedHelper
     }
 
-    /// Configures helper execution after verifying the helper's diskutil capability.
+    /// Configures helper execution after verifying the helper's volume-operation capability.
     @discardableResult
     func configureExecutionMode() -> Bool {
         let status = PrivilegedHelperLifecycleManager.shared.daemonStatus
@@ -183,24 +185,67 @@ final class VolumeOperationRouter: @unchecked Sendable {
         return disabled
     }
 
-    /// Requests diskutil mount.
+    /// Requests a Disk Arbitration mount.
     func mount(identityUUID: NSUUID?, bsdName: String, trigger: VolumeOperationTrigger) async -> MutationResult {
         await route(operation: .mount, identityUUID: identityUUID, bsdName: bsdName, trigger: trigger) { proxy, reply in
             proxy.mount(volumeUUID: identityUUID, volumeName: "", bsdName: bsdName, withReply: reply)
         }
     }
 
-    /// Requests diskutil unmount.
+    /// Requests a Disk Arbitration unmount.
     func unmount(identityUUID: NSUUID?, bsdName: String, force: Bool, trigger: VolumeOperationTrigger) async -> MutationResult {
         await route(operation: .unmount(force: force), identityUUID: identityUUID, bsdName: bsdName, trigger: trigger) { proxy, reply in
             proxy.unmount(volumeUUID: identityUUID, volumeName: "", bsdName: bsdName, force: force, withReply: reply)
         }
     }
 
-    /// Requests diskutil eject using the selected volume as the target.
+    /// Requests a topology-aware eject using the selected volume as the target.
     func eject(identityUUID: NSUUID?, bsdName: String, force: Bool, trigger: VolumeOperationTrigger) async -> MutationResult {
         await route(operation: .eject(force: force), identityUUID: identityUUID, bsdName: bsdName, trigger: trigger) { proxy, reply in
             proxy.eject(volumeUUID: identityUUID, volumeName: "", bsdName: bsdName, forceUnmount: force, withReply: reply)
+        }
+    }
+
+    /// Reads mount state through the active execution location without retrying an unavailable helper locally.
+    func mountedState(identityUUID: NSUUID?, bsdName: String) async -> Bool? {
+        let location = executionMode
+        Self.logDispatch(operationName: "mountState", force: false, location: location, trigger: .automaticRemount, identityUUID: identityUUID, bsdName: bsdName)
+        guard location == .privilegedHelper else {
+            let uuid = identityUUID.map { $0 as UUID }
+            return await withCheckedContinuation { continuation in
+                localOperationQueue.async {
+                    let mounted = DiskArbitrationVolumeOperator.mountedState(identityUUID: uuid, bsdName: bsdName)
+                    if mounted == nil {
+                        Log.volumeOperations.warning("Mount-state query unavailable; executionLocation=local; \(VolumeLogLabelFormatter.label(uuid: uuid, bsdName: bsdName))")
+                    } else {
+                        Log.volumeOperations.info("Mount-state query completed; executionLocation=local; mounted=\(mounted == true); \(VolumeLogLabelFormatter.label(uuid: uuid, bsdName: bsdName))")
+                    }
+                    continuation.resume(returning: mounted)
+                }
+            }
+        }
+
+        guard let connection = currentHelperConnection() else {
+            switchToLocalAfterXPCFailure(reason: "mount-state helper connection unavailable")
+            Self.logXPCFailure(operationName: "mountState", force: false, trigger: .automaticRemount, identityUUID: identityUUID, bsdName: bsdName)
+            return nil
+        }
+
+        return await withCheckedContinuation { continuation in
+            let gate = ContinuationGate(continuation)
+            guard let proxy = connection.remoteObjectProxyWithErrorHandler({ [weak self] _ in
+                self?.switchToLocalAfterXPCFailure(reason: "mount-state XPC failure")
+                Self.logXPCFailure(operationName: "mountState", force: false, trigger: .automaticRemount, identityUUID: identityUUID, bsdName: bsdName)
+                gate.resume(returning: nil)
+            }) as? PrivilegedDiskServiceProtocol else {
+                switchToLocalAfterXPCFailure(reason: "mount-state helper proxy unavailable")
+                Self.logXPCFailure(operationName: "mountState", force: false, trigger: .automaticRemount, identityUUID: identityUUID, bsdName: bsdName)
+                gate.resume(returning: nil)
+                return
+            }
+            proxy.mountedState(volumeUUID: identityUUID, bsdName: bsdName) { known, mounted in
+                gate.resume(returning: known ? mounted : nil)
+            }
         }
     }
 
@@ -307,7 +352,7 @@ final class VolumeOperationRouter: @unchecked Sendable {
 
     /// Routes one mutation without retrying the same request after an XPC failure.
     private func route(
-        operation: DiskutilOperator.Operation,
+        operation: DiskArbitrationVolumeOperator.Operation,
         identityUUID: NSUUID?,
         bsdName: String,
         trigger: VolumeOperationTrigger,
@@ -315,48 +360,47 @@ final class VolumeOperationRouter: @unchecked Sendable {
     ) async -> MutationResult {
         let location = executionMode
         Self.logDispatch(operation: operation, location: location, trigger: trigger, identityUUID: identityUUID, bsdName: bsdName)
-        guard location == .privilegedHelper else {
-            return await performLocal(operation: operation, identityUUID: identityUUID, bsdName: bsdName, trigger: trigger)
-        }
-
-        guard let connection = currentHelperConnection() else {
-            switchToLocalAfterXPCFailure(reason: "diskutil helper connection unavailable")
-            Self.logXPCFailure(operation: operation, trigger: trigger, identityUUID: identityUUID, bsdName: bsdName)
-            return MutationResult(outcome: .failed)
-        }
-
         return await withCheckedContinuation { continuation in
             let gate = ContinuationGate(continuation)
-            guard let proxy = connection.remoteObjectProxyWithErrorHandler({ [weak self] _ in
-                self?.switchToLocalAfterXPCFailure(reason: "diskutil operation XPC failure")
-                Self.logXPCFailure(operation: operation, trigger: trigger, identityUUID: identityUUID, bsdName: bsdName)
-                gate.resume(returning: MutationResult(outcome: .failed))
-            }) as? PrivilegedDiskServiceProtocol else {
-                switchToLocalAfterXPCFailure(reason: "diskutil helper proxy unavailable")
+            let attemptID = operation == .mount ? UUID().uuidString : nil
+            let startedAt = ContinuousClock.now
+            if let attemptID {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
+                    if gate.resume(returning: MutationResult(outcome: .timedOut)) {
+                        Log.volumeOperations.warning("Mount deadline reached; attempt=\(attemptID); executionLocation=\(location.rawValue); bsdName=\(bsdName)")
+                    }
+                }
+            }
+            let complete: @Sendable (DiskArbitrationVolumeOperator.Outcome, Int32?) -> Void = { outcome, status in
+                if !gate.resume(returning: MutationResult(outcome: outcome)), let attemptID {
+                    let elapsed = startedAt.duration(to: .now)
+                    Log.volumeOperations.log("Late mount reply; attempt=\(attemptID); elapsed=\(elapsed); outcome=\(outcome.rawValue); diskArbitrationStatus=\(status.map(String.init) ?? "none")")
+                }
+            }
+            guard location == .privilegedHelper else {
+                let uuid = identityUUID.map { $0 as UUID }
+                localOperationQueue.async {
+                    DiskArbitrationVolumeOperator.perform(identityUUID: uuid, bsdName: bsdName, operation: operation) { result in
+                        Self.logResult(result, operation: operation, location: .local, trigger: trigger, identityUUID: identityUUID, bsdName: bsdName)
+                        complete(result.outcome, result.status)
+                    }
+                }
+                return
+            }
+            guard let connection = currentHelperConnection(),
+                  let proxy = connection.remoteObjectProxyWithErrorHandler({ [weak self] _ in
+                      self?.switchToLocalAfterXPCFailure(reason: "volume-operation XPC failure")
+                      Self.logXPCFailure(operation: operation, trigger: trigger, identityUUID: identityUUID, bsdName: bsdName)
+                      gate.resume(returning: MutationResult(outcome: .failed))
+                  }) as? PrivilegedDiskServiceProtocol else {
+                switchToLocalAfterXPCFailure(reason: "volume-operation helper unavailable")
                 Self.logXPCFailure(operation: operation, trigger: trigger, identityUUID: identityUUID, bsdName: bsdName)
                 gate.resume(returning: MutationResult(outcome: .failed))
                 return
             }
-            helperRequest(proxy) { success, message, _ in
-                let outcome = message.flatMap(DiskutilOperator.Outcome.init(rawValue:)) ?? (success ? .succeeded : .failed)
-                gate.resume(returning: MutationResult(outcome: outcome))
-            }
-        }
-    }
-
-    /// Executes one local diskutil mutation.
-    private func performLocal(
-        operation: DiskutilOperator.Operation,
-        identityUUID: NSUUID?,
-        bsdName: String,
-        trigger: VolumeOperationTrigger
-    ) async -> MutationResult {
-        let uuid = identityUUID.map { $0 as UUID }
-        return await withCheckedContinuation { continuation in
-            localOperationQueue.async {
-                let result = DiskutilOperator.perform(identityUUID: uuid, bsdName: bsdName, operation: operation)
-                Self.logResult(result, operation: operation, location: .local, trigger: trigger, identityUUID: identityUUID, bsdName: bsdName)
-                continuation.resume(returning: MutationResult(outcome: result.outcome))
+            helperRequest(proxy) { success, message, status in
+                let outcome = message.flatMap(DiskArbitrationVolumeOperator.Outcome.init(rawValue:)) ?? (success ? .succeeded : .failed)
+                complete(outcome, status == Int32.min ? nil : status)
             }
         }
     }
@@ -385,7 +429,7 @@ final class VolumeOperationRouter: @unchecked Sendable {
         }
     }
 
-    /// Opens a helper connection and confirms the diskutil capability.
+    /// Opens a helper connection and confirms the volume-operation capability.
     private func initializeHelperRouting() {
         let shouldStart = withStateLock { () -> Bool in
             guard !helperInitializationInProgress else { return false }
@@ -397,7 +441,7 @@ final class VolumeOperationRouter: @unchecked Sendable {
         }
 
         invalidateHelperConnection()
-        setExecutionMode(.local, reason: "verifying privileged helper diskutil capability")
+        setExecutionMode(.local, reason: "verifying privileged helper volume-operation capability")
         let connection = makeAndStoreHelperConnection()
         guard let proxy = connection.remoteObjectProxyWithErrorHandler({ [weak self, weak connection] _ in
             guard let self else { return }
@@ -416,8 +460,8 @@ final class VolumeOperationRouter: @unchecked Sendable {
                 self.refreshIncompatibleHelper(connection: connection)
                 return
             }
-            self.setExecutionMode(.privilegedHelper, reason: "diskutil helper capability confirmed")
-            Log.privilegedHelper.log("Privileged helper will execute all diskutil operations; capabilityVersion=\(version)")
+            self.setExecutionMode(.privilegedHelper, reason: "volume-operation helper capability confirmed")
+            Log.privilegedHelper.log("Privileged helper will execute all volume operations; capabilityVersion=\(version)")
         }
     }
 
@@ -444,9 +488,9 @@ final class VolumeOperationRouter: @unchecked Sendable {
         }
     }
 
-    /// Returns whether a helper capability supports the current diskutil identity contract.
+    /// Returns whether a helper capability supports the current volume-operation contract.
     static func supportsHelperCapability(_ version: Int) -> Bool {
-        version >= PrivilegedHelperConfiguration.diskutilCapabilityVersion
+        version >= PrivilegedHelperConfiguration.volumeOperationCapabilityVersion
     }
 
     /// Creates and stores one privileged XPC connection.
@@ -521,7 +565,7 @@ final class VolumeOperationRouter: @unchecked Sendable {
 
     /// Logs one mutation dispatch without volume names or paths.
     private static func logDispatch(
-        operation: DiskutilOperator.Operation,
+        operation: DiskArbitrationVolumeOperator.Operation,
         location: ExecutionMode,
         trigger: VolumeOperationTrigger,
         identityUUID: NSUUID?,
@@ -530,7 +574,7 @@ final class VolumeOperationRouter: @unchecked Sendable {
         logDispatch(operationName: operation.operationName, force: operation.isForced, location: location, trigger: trigger, identityUUID: identityUUID, bsdName: bsdName)
     }
 
-    /// Logs one diskutil dispatch without volume names or paths.
+    /// Logs one volume-operation dispatch without volume names or paths.
     private static func logDispatch(
         operationName: String,
         force: Bool,
@@ -544,14 +588,14 @@ final class VolumeOperationRouter: @unchecked Sendable {
 
     /// Logs one final semantic mutation result owned by the local process.
     private static func logResult(
-        _ result: DiskutilOperator.OperationResult,
-        operation: DiskutilOperator.Operation,
+        _ result: DiskArbitrationVolumeOperator.OperationResult,
+        operation: DiskArbitrationVolumeOperator.Operation,
         location: ExecutionMode,
         trigger: VolumeOperationTrigger,
         identityUUID: NSUUID?,
         bsdName: String
     ) {
-        let details = "trigger=\(trigger.rawValue); operation=\(operation.operationName); executionLocation=\(location.rawValue); identityUUID=\(identityUUID?.uuidString ?? "none"); bsdName=\(bsdName); force=\(operation.isForced); outcome=\(result.outcome.rawValue); exitCode=\(result.exitCode.map(String.init) ?? "none"); terminationReason=\(result.terminationReason.rawValue); durationMilliseconds=\(result.durationMilliseconds); timeout=\(result.timedOut)"
+        let details = "trigger=\(trigger.rawValue); operation=\(operation.operationName); executionLocation=\(location.rawValue); identityUUID=\(identityUUID?.uuidString ?? "none"); bsdName=\(bsdName); force=\(operation.isForced); outcome=\(result.outcome.rawValue); diskArbitrationStatus=\(result.status.map(String.init) ?? "none"); durationMilliseconds=\(result.durationMilliseconds); timeout=\(result.timedOut)"
         if result.success {
             Log.volumeOperations.log("Volume operation completed; \(details)")
         } else {
@@ -578,7 +622,7 @@ final class VolumeOperationRouter: @unchecked Sendable {
 
     /// Logs a routed operation whose authoritative helper result became unavailable.
     private static func logXPCFailure(
-        operation: DiskutilOperator.Operation,
+        operation: DiskArbitrationVolumeOperator.Operation,
         trigger: VolumeOperationTrigger,
         identityUUID: NSUUID?,
         bsdName: String

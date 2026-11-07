@@ -11,16 +11,35 @@ import Testing
 
 struct VolumeOperationRouterTests {
 
-    @Test func diskutilHelperCapabilityIsVersioned() {
-        #expect(PrivilegedHelperConfiguration.diskutilCapabilityVersion == 2)
+    @Test func lateMountReplyCannotCompleteTheNextAttempt() async {
+        typealias Gate = VolumeOperationRouter.ContinuationGate<DiskArbitrationVolumeOperator.Outcome>
+        let oldAttempt = LockedValue<Gate>()
+        let first = await withCheckedContinuation { continuation in
+            let gate = Gate(continuation)
+            oldAttempt.value = gate
+            #expect(gate.resume(returning: .timedOut))
+        }
+        let second = await withCheckedContinuation { continuation in
+            let gate = Gate(continuation)
+            #expect(oldAttempt.value?.resume(returning: .succeeded) == false)
+            #expect(gate.resume(returning: .failed))
+        }
+        #expect(first == .timedOut)
+        #expect(second == .failed)
+    }
+
+    @Test func volumeOperationHelperCapabilityIsVersioned() {
+        #expect(PrivilegedHelperConfiguration.volumeOperationCapabilityVersion == 5)
     }
 
     @Test(arguments: [
         (version: 1, supported: false),
-        (version: 2, supported: true),
-        (version: 3, supported: true)
+        (version: 2, supported: false),
+        (version: 3, supported: false),
+        (version: 4, supported: false),
+        (version: 5, supported: true)
     ])
-    func helperCapabilityRequiresCFUUIDIdentitySupport(fixture: (version: Int, supported: Bool)) {
+    func helperCapabilityRequiresMountStateReconciliation(fixture: (version: Int, supported: Bool)) {
         #expect(VolumeOperationRouter.supportsHelperCapability(fixture.version) == fixture.supported)
     }
 

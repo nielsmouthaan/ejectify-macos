@@ -11,15 +11,6 @@ import Testing
 
 struct DiskutilOperatorTests {
 
-    struct CommandFixture: CustomTestStringConvertible, Sendable {
-        let operation: DiskutilOperator.Operation
-        let expected: [String]
-
-        var testDescription: String {
-            expected.joined(separator: " ")
-        }
-    }
-
     @Test func extractsDiskArbitrationCoreFoundationVolumeUUID() throws {
         let expected = try #require(UUID(uuidString: "D00BE41C-1700-36B1-AC88-821F0129A173"))
         let coreFoundationUUID = try #require(CFUUIDCreateFromString(kCFAllocatorDefault, expected.uuidString as CFString))
@@ -61,17 +52,6 @@ struct DiskutilOperatorTests {
         #expect(DiskutilOperator.IdentityUUIDResolver.identityUUID(from: [:]) == nil)
         #expect(DiskutilOperator.IdentityUUIDResolver.identityUUID(from: [kDADiskDescriptionVolumeUUIDKey as NSString: "not-a-uuid"]) == nil)
         #expect(DiskutilOperator.IdentityUUIDResolver.identityUUID(from: [kDADiskDescriptionVolumeUUIDKey as NSString: 42]) == nil)
-    }
-
-    @Test(arguments: [
-        CommandFixture(operation: .mount, expected: ["mount", "disk7s1"]),
-        CommandFixture(operation: .unmount(force: false), expected: ["unmount", "disk7s1"]),
-        CommandFixture(operation: .unmount(force: true), expected: ["unmount", "force", "disk7s1"]),
-        CommandFixture(operation: .eject(force: false), expected: ["eject", "disk7s1"]),
-        CommandFixture(operation: .eject(force: true), expected: ["eject", "force", "disk7s1"])
-    ])
-    func constructsFixedCommandArguments(_ fixture: CommandFixture) {
-        #expect(fixture.operation.arguments(bsdName: "disk7s1") == fixture.expected)
     }
 
     @Test(arguments: ["disk0", "disk7s1", "disk12s2s1"])
@@ -127,42 +107,6 @@ struct DiskutilOperatorTests {
             matchingBSDNames: [],
             hasIdentityUUID: false
         ) == .unavailable)
-    }
-
-    @Test func zeroExitIsSuccessful() {
-        let result = DiskutilOperator.classifyOperationResult(processResult: processResult(exitCode: 0))
-        #expect(result.outcome == .succeeded)
-        #expect(result.success)
-    }
-
-    @Test(arguments: [
-        (reason: DiskutilOperator.TerminationReason.exit, exitCode: Optional<Int32>.some(1)),
-        (reason: .signal, exitCode: Optional<Int32>.none)
-    ])
-    func nonzeroExitAndSignalAreFailures(
-        fixture: (reason: DiskutilOperator.TerminationReason, exitCode: Int32?)
-    ) {
-        let result = DiskutilOperator.classifyOperationResult(
-            processResult: processResult(exitCode: fixture.exitCode, reason: fixture.reason)
-        )
-        #expect(result.outcome == .failed)
-        #expect(result.success == false)
-    }
-
-    @Test func timeoutRemainsDistinct() {
-        let result = DiskutilOperator.classifyOperationResult(
-            processResult: processResult(exitCode: nil, reason: .timeout)
-        )
-        #expect(result.outcome == .timedOut)
-        #expect(result.timedOut)
-        #expect(result.success == false)
-    }
-
-    @Test func launchFailureRemainsDistinct() {
-        let result = DiskutilOperator.classifyOperationResult(
-            processResult: processResult(exitCode: nil, reason: .launchFailure)
-        )
-        #expect(result.outcome == .launchFailed)
     }
 
     @Test func processRunnerReportsLaunchFailure() {

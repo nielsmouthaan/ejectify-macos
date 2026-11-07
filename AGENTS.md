@@ -16,14 +16,17 @@ Ejectify is a macOS menu bar utility that helps users avoid “Disk Not Ejected 
 - For strings that mirror macOS system UI, notifications, or alerts, match Apple’s terminology in each language instead of inventing custom wording.
 - For disk ejection warnings specifically, use `/System/Library/Frameworks/DiskArbitration.framework/Versions/A/Resources/Localizable.loctable` as the source of truth.
 - When implementing features or analyzing support issues involving Disk Arbitration, consult [Apple's open-source DiskArbitration implementation](https://github.com/apple-oss-distributions/DiskArbitration/) for additional context, while accounting for possible differences from the macOS version being investigated.
-- Use Disk Arbitration for volume discovery, notifications, metadata, stable identity, live BSD-name revalidation, state reconciliation, and diagnostics.
-- Use `/usr/sbin/diskutil` for mount, unmount, eject, and APFS-specific information or mutations. Prefer plist output where available, never parse localized output or `diskutil activity`, and invoke the executable directly through `Process` without a shell.
+- Use Disk Arbitration for volume discovery, notifications, metadata, stable identity, live BSD-name revalidation, state reconciliation, diagnostics, mount, and unmount.
+- Implement eject through Disk Arbitration using the public IOKit media tree to resolve the outer whole disk. Unmount mounted descendants concurrently, wait for every unmount result, then eject the outer disk once. Coalesce requests that resolve to the same outer disk. Fail without mutation when the public tree or mount state is incomplete.
+- Use `/usr/sbin/diskutil` only for APFS lock-state information and APFS unlock. Prefer plist output where available, never parse localized output or `diskutil activity`, and invoke the executable directly through `Process` without a shell.
 - Permit only fixed diskutil commands, validate BSD identifiers, drain and bound stdout and stderr, enforce process timeouts, and never log raw command output, passwords, volume names, or private paths.
-- When helper execution is active, route every diskutil command through the authenticated privileged helper. Do not execute part of a storage workflow locally unless routing has explicitly switched to local mode.
+- When helper execution is active, route every volume operation and diskutil command through the authenticated privileged helper. Do not execute part of a storage workflow locally unless routing has explicitly switched to local mode.
 - Document code with concise descriptions above type, function, and property declarations using `///`, unless the declaration name already makes its purpose and usage immediately clear. Add inline comments (`//`) for non-obvious logic within function bodies. When updating code, also update documentation where applicable.
 - Do not hard-wrap documentation or inline comments. Start a new comment line only when the line break represents a meaningful separation between ideas or paragraphs.
 - Insert a blank line before every documented declaration so each `///` comment is visually separated from the preceding code and clearly attached to the declaration it documents. Also insert a blank line between declarations when at least one of the two declarations is documented. Consecutive undocumented property declarations may remain adjacent without blank lines.
-- When notarizing Ejectify, use the `ejectify-notary` notarytool keychain profile, for example `./release/release.sh --notary-profile ejectify-notary`.
+- Use the ASC CLI for notarization, not `notarytool`. Confirm system-Keychain authentication with `asc auth status`, then submit with `asc notarization submit --file <artifact> --wait --poll-interval 15s --timeout 1h`.
+- In sandboxed agent environments, run authenticated `asc` notarization commands, `xcrun stapler`, and final Gatekeeper assessment outside the sandbox so the system Keychain and Apple services are available. A missing `notarytool` profile does not indicate that ASC authentication is unavailable.
+- After Apple reports `Accepted`, staple and validate the distributed DMG with `xcrun stapler`, then require `spctl` to report `source=Notarized Developer ID` before treating the artifact as ready for testing or release.
 
 ### Changelog instructions
 

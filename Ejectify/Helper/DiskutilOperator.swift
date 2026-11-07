@@ -69,47 +69,6 @@ enum DiskutilOperator {
         }
     }
 
-    /// Supported diskutil mutations.
-    enum Operation: Equatable, Sendable {
-        case mount
-        case unmount(force: Bool)
-        case eject(force: Bool)
-
-        /// Stable operation name used in diagnostics.
-        var operationName: String {
-            switch self {
-            case .mount:
-                return "mount"
-            case .unmount:
-                return "unmount"
-            case .eject:
-                return "eject"
-            }
-        }
-
-        /// Whether this operation requests diskutil's force option.
-        var isForced: Bool {
-            switch self {
-            case .mount:
-                return false
-            case .unmount(let force), .eject(let force):
-                return force
-            }
-        }
-
-        /// Arguments passed directly to diskutil after target resolution.
-        func arguments(bsdName: String) -> [String] {
-            switch self {
-            case .mount:
-                return ["mount", bsdName]
-            case .unmount(let force):
-                return ["unmount"] + (force ? ["force"] : []) + [bsdName]
-            case .eject(let force):
-                return ["eject"] + (force ? ["force"] : []) + [bsdName]
-            }
-        }
-    }
-
     /// Why a diskutil child stopped.
     enum TerminationReason: String, Equatable, Sendable {
         case exit
@@ -119,35 +78,6 @@ enum DiskutilOperator {
         case targetUnavailable
         case targetAmbiguous
         case invalidTarget
-    }
-
-    /// Semantic result of a diskutil operation.
-    enum Outcome: String, Equatable, Sendable {
-        case succeeded
-        case failed
-        case timedOut
-        case launchFailed
-        case targetUnavailable
-        case targetAmbiguous
-        case invalidTarget
-    }
-
-    /// Structured result retained after raw process output has been discarded.
-    struct OperationResult: Equatable, Sendable {
-        let outcome: Outcome
-        let exitCode: Int32?
-        let terminationReason: TerminationReason
-        let durationMilliseconds: Int
-
-        /// Whether the requested semantic state was reached.
-        var success: Bool {
-            outcome == .succeeded
-        }
-
-        /// Whether the child exceeded its process deadline.
-        var timedOut: Bool {
-            terminationReason == .timeout
-        }
     }
 
     /// Live lock state for an encrypted APFS volume.
@@ -356,44 +286,6 @@ enum DiskutilOperator {
     private static let diskArbitrationQueue = DispatchQueue(label: "nl.nielsmouthaan.Ejectify.DiskutilOperator.DiskArbitration")
     private static let diskArbitrationSession = DiskArbitrationSessionFactory.makeSession(dispatchQueue: diskArbitrationQueue)
 
-    /// Runs one mount, unmount, or eject request.
-    static func perform(
-        identityUUID: UUID?,
-        bsdName: String,
-        operation: Operation,
-        runner: any ProcessRunning = ProcessRunner(),
-        timeout: TimeInterval = processTimeout
-    ) -> OperationResult {
-        let resolution = resolveTarget(identityUUID: identityUUID, bsdName: bsdName)
-        guard case .resolved(let liveBSDName) = resolution else {
-            return resolution.operationFailureResult()
-        }
-
-        let processResult = runner.run(arguments: operation.arguments(bsdName: liveBSDName), standardInput: nil, timeout: timeout)
-        return classifyOperationResult(processResult: processResult)
-    }
-
-    /// Classifies a process result without retaining raw output.
-    static func classifyOperationResult(processResult: ProcessResult) -> OperationResult {
-        let outcome: Outcome
-        if processResult.terminationReason == .exit, processResult.exitCode == 0 {
-            outcome = .succeeded
-        } else if processResult.terminationReason == .timeout {
-            outcome = .timedOut
-        } else if processResult.terminationReason == .launchFailure {
-            outcome = .launchFailed
-        } else {
-            outcome = .failed
-        }
-
-        return OperationResult(
-            outcome: outcome,
-            exitCode: processResult.exitCode,
-            terminationReason: processResult.terminationReason,
-            durationMilliseconds: processResult.durationMilliseconds
-        )
-    }
-
     /// Reads authoritative encrypted APFS lock state through structured diskutil output.
     static func lockState(
         identityUUID: UUID?,
@@ -574,31 +466,6 @@ enum DiskutilOperator {
 }
 
 private extension DiskutilOperator.TargetResolution {
-
-    /// Converts a failed target resolution into an operation result without launching diskutil.
-    func operationFailureResult() -> DiskutilOperator.OperationResult {
-        let outcome: DiskutilOperator.Outcome
-        let reason: DiskutilOperator.TerminationReason
-        switch self {
-        case .unavailable:
-            outcome = .targetUnavailable
-            reason = .targetUnavailable
-        case .ambiguous:
-            outcome = .targetAmbiguous
-            reason = .targetAmbiguous
-        case .invalid:
-            outcome = .invalidTarget
-            reason = .invalidTarget
-        case .resolved:
-            preconditionFailure("Resolved targets do not produce failure results")
-        }
-        return DiskutilOperator.OperationResult(
-            outcome: outcome,
-            exitCode: nil,
-            terminationReason: reason,
-            durationMilliseconds: 0
-        )
-    }
 
     /// Converts a failed target resolution into an unlock result without launching diskutil.
     func unlockFailureResult() -> DiskutilOperator.UnlockResult {

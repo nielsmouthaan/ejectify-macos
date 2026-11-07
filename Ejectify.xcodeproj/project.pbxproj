@@ -33,6 +33,8 @@
 		C0A100000000000000000007 /* nl.nielsmouthaan.Ejectify.PrivilegedHelper.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000013 /* nl.nielsmouthaan.Ejectify.PrivilegedHelper.plist */; };
 		C0A100000000000000000051 /* DiskutilOperator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000053 /* DiskutilOperator.swift */; };
 		C0A100000000000000000052 /* DiskutilOperator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000053 /* DiskutilOperator.swift */; };
+		C0A100000000000000000075 /* DiskArbitrationVolumeOperator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000074 /* DiskArbitrationVolumeOperator.swift */; };
+		C0A100000000000000000076 /* DiskArbitrationVolumeOperator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000074 /* DiskArbitrationVolumeOperator.swift */; };
 		C0A100000000000000000055 /* SMAppService+StatusDescription.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000054 /* SMAppService+StatusDescription.swift */; };
 		C0A100000000000000000061 /* VolumeLogLabelFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000063 /* VolumeLogLabelFormatter.swift */; };
 		C0A100000000000000000062 /* VolumeLogLabelFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000063 /* VolumeLogLabelFormatter.swift */; };
@@ -61,6 +63,8 @@
 		F01400040000000000000004 /* PowerManagementLogPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F01400050000000000000005 /* PowerManagementLogPolicyTests.swift */; };
 		F0CE00010000000000000001 /* DiskutilOperatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0CE00020000000000000002 /* DiskutilOperatorTests.swift */; };
 		F0CE00110000000000000011 /* VolumeOperationRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000012 /* VolumeOperationRouter.swift */; };
+		F0CE00180000000000000018 /* DiskArbitrationVolumeOperator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000074 /* DiskArbitrationVolumeOperator.swift */; };
+		F0CE00200000000000000020 /* DiskArbitrationVolumeOperatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0CE00190000000000000019 /* DiskArbitrationVolumeOperatorTests.swift */; };
 		F0CE00120000000000000012 /* PrivilegedDiskServiceProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000011 /* PrivilegedDiskServiceProtocol.swift */; };
 		F0CE00130000000000000013 /* PrivilegedHelperConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000066 /* PrivilegedHelperConfiguration.swift */; };
 		F0CE00140000000000000014 /* PrivilegedHelperLifecycleManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E700A32F8A000100C0D001 /* PrivilegedHelperLifecycleManager.swift */; };
@@ -166,6 +170,7 @@
 		C0A100000000000000000016 /* PrivilegedDiskService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivilegedDiskService.swift; sourceTree = "<group>"; };
 		C0A100000000000000000017 /* EjectifyPrivilegedHelper */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = EjectifyPrivilegedHelper; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0A100000000000000000053 /* DiskutilOperator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskutilOperator.swift; sourceTree = "<group>"; };
+		C0A100000000000000000074 /* DiskArbitrationVolumeOperator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskArbitrationVolumeOperator.swift; sourceTree = "<group>"; };
 		C0A100000000000000000054 /* SMAppService+StatusDescription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SMAppService+StatusDescription.swift"; sourceTree = "<group>"; };
 		C0A100000000000000000063 /* VolumeLogLabelFormatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeLogLabelFormatter.swift; sourceTree = "<group>"; };
 		C0A100000000000000000066 /* PrivilegedHelperConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivilegedHelperConfiguration.swift; sourceTree = "<group>"; };
@@ -191,6 +196,7 @@
 		F01400050000000000000005 /* PowerManagementLogPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerManagementLogPolicyTests.swift; sourceTree = "<group>"; };
 		F0CE00020000000000000002 /* DiskutilOperatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskutilOperatorTests.swift; sourceTree = "<group>"; };
 		F0CE00170000000000000017 /* VolumeOperationRouterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeOperationRouterTests.swift; sourceTree = "<group>"; };
+		F0CE00190000000000000019 /* DiskArbitrationVolumeOperatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskArbitrationVolumeOperatorTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -317,6 +323,7 @@
 				D1E700A32F8A000100C0D001 /* PrivilegedHelperLifecycleManager.swift */,
 				E7C710020000000000000002 /* VolumeOperationOutcomePolicy.swift */,
 				C0A100000000000000000012 /* VolumeOperationRouter.swift */,
+				C0A100000000000000000074 /* DiskArbitrationVolumeOperator.swift */,
 				C0A100000000000000000053 /* DiskutilOperator.swift */,
 				C0A100000000000000000063 /* VolumeLogLabelFormatter.swift */,
 				C0A100000000000000000013 /* nl.nielsmouthaan.Ejectify.PrivilegedHelper.plist */,
@@ -345,6 +352,7 @@
 		E7C7000B000000000000000B /* Helper */ = {
 			isa = PBXGroup;
 			children = (
+				F0CE00190000000000000019 /* DiskArbitrationVolumeOperatorTests.swift */,
 				F0CE00020000000000000002 /* DiskutilOperatorTests.swift */,
 				F0CE00170000000000000017 /* VolumeOperationRouterTests.swift */,
 				E7C700060000000000000006 /* LogTests.swift */,
@@ -558,6 +566,7 @@
 				E7C710010000000000000001 /* VolumeOperationOutcomePolicy.swift in Sources */,
 				C0A100000000000000000071 /* Log.swift in Sources */,
 				C0A100000000000000000051 /* DiskutilOperator.swift in Sources */,
+				C0A100000000000000000075 /* DiskArbitrationVolumeOperator.swift in Sources */,
 				A1B2C3D425C0AA1100ABC001 /* DAReturn+StatusDescription.swift in Sources */,
 				C0A100000000000000000064 /* PrivilegedHelperConfiguration.swift in Sources */,
 				C0A100000000000000000055 /* SMAppService+StatusDescription.swift in Sources */,
@@ -592,6 +601,7 @@
 				C0A100000000000000000062 /* VolumeLogLabelFormatter.swift in Sources */,
 				C0A100000000000000000072 /* Log.swift in Sources */,
 				C0A100000000000000000052 /* DiskutilOperator.swift in Sources */,
+				C0A100000000000000000076 /* DiskArbitrationVolumeOperator.swift in Sources */,
 				A1B2C3D525C0AA1100ABC001 /* DAReturn+StatusDescription.swift in Sources */,
 				C0A100000000000000000065 /* PrivilegedHelperConfiguration.swift in Sources */,
 				C0A100000000000000000003 /* PrivilegedDiskServiceProtocol.swift in Sources */,
@@ -610,6 +620,8 @@
 				EB8200030000000000000003 /* UnlockVolumesWhenNeededPreferenceTests.swift in Sources */,
 				E8A1000B000000000000000B /* VolumeTests.swift in Sources */,
 				E8A1000F000000000000000F /* DiskutilOperator.swift in Sources */,
+				F0CE00180000000000000018 /* DiskArbitrationVolumeOperator.swift in Sources */,
+				F0CE00200000000000000020 /* DiskArbitrationVolumeOperatorTests.swift in Sources */,
 				F0CE00010000000000000001 /* DiskutilOperatorTests.swift in Sources */,
 				F0CE00110000000000000011 /* VolumeOperationRouter.swift in Sources */,
 				F0CE00120000000000000012 /* PrivilegedDiskServiceProtocol.swift in Sources */,
@@ -820,7 +832,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 26;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -845,7 +857,7 @@
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 25;
+				CURRENT_PROJECT_VERSION = 26;
 				DEAD_CODE_STRIPPING = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;

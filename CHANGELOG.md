@@ -2,8 +2,10 @@
 
 ## Unreleased
 
+- Allow up to 60 seconds for a slow mount after wake before checking whether the volume still needs recovery.
+
 - Changed eject mode to use the same volume list and saved selections as unmount mode. Selecting one volume can eject unchecked sibling volumes on the same disk.
-- Improved mount, unmount, eject, and encrypted APFS recovery by delegating dependency handling to macOS through `diskutil`, with timeout handling and privacy-safe result logging.
+- Improved operation timing by using Disk Arbitration directly for mount, unmount, and eject workflows, while retaining `diskutil` only for encrypted APFS recovery.
 - Changed encrypted APFS recovery to check lock state after each failed mount, unlock and mount confirmed locked volumes immediately, and retry other failures normally.
 - Fixed stable volume identification and reconnect handling when Disk Arbitration supplies Core Foundation UUID values.
 - Improved privileged-helper validation and updates so incompatible installed helpers are replaced before disk operations, while keeping ejected volumes excluded from automatic remounting.

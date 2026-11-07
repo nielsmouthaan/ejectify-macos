@@ -10,8 +10,8 @@ import Foundation
 /// Shared constants used by both the app and the privileged helper daemon.
 enum PrivilegedHelperConfiguration {
 
-    /// Capability level required for diskutil-backed helper operations.
-    static let diskutilCapabilityVersion = 2
+    /// Capability level required for Disk Arbitration volume operations and helper mount-state reconciliation.
+    static let volumeOperationCapabilityVersion = 5
 
     /// Mach service name used to connect app and privileged helper via XPC.
     static let machServiceName = "nl.nielsmouthaan.Ejectify.PrivilegedHelper"

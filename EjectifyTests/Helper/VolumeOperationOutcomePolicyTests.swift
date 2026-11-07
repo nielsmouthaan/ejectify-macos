@@ -11,12 +11,11 @@ import Testing
 struct VolumeOperationOutcomePolicyTests {
 
     @Test(arguments: [
-        DiskutilOperator.Outcome.failed,
+        DiskArbitrationVolumeOperator.Outcome.failed,
         .timedOut,
-        .launchFailed,
         .targetUnavailable
     ])
-    func retryableMountFailuresRemainRetryable(_ operationOutcome: DiskutilOperator.Outcome) {
+    func retryableMountFailuresRemainRetryable(_ operationOutcome: DiskArbitrationVolumeOperator.Outcome) {
         let outcome = VolumeOperationOutcomePolicy.automaticRemountAttemptOutcome(
             for: .mountFailed(outcome: operationOutcome)
         )
@@ -25,10 +24,10 @@ struct VolumeOperationOutcomePolicyTests {
     }
 
     @Test(arguments: [
-        DiskutilOperator.Outcome.invalidTarget,
+        DiskArbitrationVolumeOperator.Outcome.invalidTarget,
         .targetAmbiguous
     ])
-    func invalidOrAmbiguousMountTargetIsTerminal(_ operationOutcome: DiskutilOperator.Outcome) {
+    func invalidOrAmbiguousMountTargetIsTerminal(_ operationOutcome: DiskArbitrationVolumeOperator.Outcome) {
         let outcome = VolumeOperationOutcomePolicy.automaticRemountAttemptOutcome(
             for: .mountFailed(outcome: operationOutcome)
         )

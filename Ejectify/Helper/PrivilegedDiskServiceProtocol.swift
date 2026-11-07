@@ -10,7 +10,7 @@ import Foundation
 /// XPC interface exposed by the privileged helper daemon.
 @objc protocol PrivilegedDiskServiceProtocol {
 
-    /// Reports helper support for diskutil-backed fixed operations.
+    /// Reports helper support for the current volume-operation contract.
     func capabilityVersion(withReply reply: @escaping (Int) -> Void)
 
     /// Mounts a volume identified by optional UUID with a BSD-name resolve hint.
@@ -19,8 +19,11 @@ import Foundation
     /// Unmounts a volume identified by optional UUID with a BSD-name resolve hint.
     func unmount(volumeUUID: NSUUID?, volumeName: String, bsdName: String, force: Bool, withReply reply: @escaping (Bool, String?, Int32) -> Void)
 
-    /// Passes a volume to diskutil eject, optionally using diskutil's force option.
+    /// Ejects the complete device tree containing a volume, optionally forcing dependent unmounts.
     func eject(volumeUUID: NSUUID?, volumeName: String, bsdName: String, forceUnmount: Bool, withReply reply: @escaping (Bool, String?, Int32) -> Void)
+
+    /// Reports whether mount state is known and whether the validated volume is mounted.
+    func mountedState(volumeUUID: NSUUID?, bsdName: String, withReply reply: @escaping @Sendable (Bool, Bool) -> Void)
 
     /// Reads the authoritative APFS lock state for one validated volume target.
     func inspectAPFSLockState(volumeUUID: NSUUID?, bsdName: String, withReply reply: @escaping (String) -> Void)

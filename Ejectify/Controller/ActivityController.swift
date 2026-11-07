@@ -410,7 +410,9 @@ final class ActivityController {
                 return
             }
             defer {
-                self.pendingMountTasks.removeValue(forKey: volumeID)
+                if !Task.isCancelled {
+                    self.pendingMountTasks.removeValue(forKey: volumeID)
+                }
             }
 
             var attemptIndex = 0
@@ -437,6 +439,20 @@ final class ActivityController {
 
                 guard !Task.isCancelled else {
                     return
+                }
+
+                if result.outcome == .timedOut {
+                    guard self.isReadyToMount, self.hasRemountCandidate(withID: volumeID) else { return }
+                    let mounted = await VolumeOperationRouter.shared.mountedState(identityUUID: volume.identityUUID.map { $0 as NSUUID }, bsdName: volume.bsdName)
+                    guard !Task.isCancelled, self.isReadyToMount, self.hasRemountCandidate(withID: volumeID) else { return }
+                    guard let mounted else {
+                        Log.volumeOperations.info("Mount deadline reached with target unavailable; preserving candidate for \(volume.logLabel)")
+                        return
+                    }
+                    if mounted {
+                        self.removeRemountCandidate(withID: volumeID)
+                        return
+                    }
                 }
 
                 let attemptResult: VolumeOperationOutcomePolicy.AutomaticRemountAttemptResult = result.success
@@ -554,7 +570,7 @@ final class ActivityController {
                     deleteEncryptedVolumePassword(for: volume)
                     return await promptForEncryptedVolumePassword(for: volume)
                 case .failed, .timedOut, .launchFailed, .targetUnavailable, .targetAmbiguous, .invalidTarget:
-                    showEncryptedVolumeUnlockFailure(for: volume, details: result.outcome.rawValue)
+                    showEncryptedVolumeUnlockFailure(for: volume)
                     return .failed
                 }
             }
@@ -602,7 +618,7 @@ final class ActivityController {
                 case .invalidPassword:
                     Log.volumeOperations.warning("Entered encrypted APFS password was rejected for \(volume.logLabel)")
                 case .failed, .timedOut, .launchFailed, .targetUnavailable, .targetAmbiguous, .invalidTarget:
-                    showEncryptedVolumeUnlockFailure(for: volume, details: result.outcome.rawValue)
+                    showEncryptedVolumeUnlockFailure(for: volume)
                     return .failed
                 }
             }
@@ -645,12 +661,11 @@ final class ActivityController {
     }
 
     /// Presents a terminal encrypted APFS unlock failure without persisting command output to diagnostics.
-    private func showEncryptedVolumeUnlockFailure(for volume: Volume, details: String?) {
+    private func showEncryptedVolumeUnlockFailure(for volume: Volume) {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = String(localized: "Could not unlock volume")
-        let baseMessage = String(localized: "Could not unlock \"\(volume.name)\".")
-        alert.informativeText = details.map { "\(baseMessage)\n\n\($0)" } ?? baseMessage
+        alert.informativeText = String(localized: "Could not unlock \"\(volume.name)\".")
         alert.runModal()
     }
 
