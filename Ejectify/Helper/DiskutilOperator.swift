@@ -276,8 +276,8 @@ enum DiskutilOperator {
         case invalid
     }
 
-    /// Default per-process deadline.
-    static let processTimeout: TimeInterval = 60
+    /// Shared allowance for routed mounts and diskutil processes; each path enforces its own timeout.
+    static let operationTimeout: TimeInterval = 60
 
     /// DiskManagement error used when an APFS passphrase is rejected.
     private static let authenticationRejectedErrorCode = -69591
@@ -291,7 +291,7 @@ enum DiskutilOperator {
         identityUUID: UUID?,
         bsdName: String,
         runner: any ProcessRunning = ProcessRunner(),
-        timeout: TimeInterval = processTimeout
+        timeout: TimeInterval = operationTimeout
     ) -> LockState {
         guard case .resolved(let liveBSDName) = resolveTarget(identityUUID: identityUUID, bsdName: bsdName) else {
             return .unknown
@@ -306,7 +306,7 @@ enum DiskutilOperator {
         bsdName: String,
         password: String,
         runner: any ProcessRunning = ProcessRunner(),
-        timeout: TimeInterval = processTimeout
+        timeout: TimeInterval = operationTimeout
     ) -> UnlockResult {
         let resolution = resolveTarget(identityUUID: identityUUID, bsdName: bsdName)
         guard case .resolved(let liveBSDName) = resolution else {

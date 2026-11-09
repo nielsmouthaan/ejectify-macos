@@ -365,7 +365,7 @@ final class VolumeOperationRouter: @unchecked Sendable {
             let attemptID = operation == .mount ? UUID().uuidString : nil
             let startedAt = ContinuousClock.now
             if let attemptID {
-                DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
+                DispatchQueue.global().asyncAfter(deadline: .now() + DiskutilOperator.operationTimeout) {
                     if gate.resume(returning: MutationResult(outcome: .timedOut)) {
                         Log.volumeOperations.warning("Mount deadline reached; attempt=\(attemptID); executionLocation=\(location.rawValue); bsdName=\(bsdName)")
                     }
