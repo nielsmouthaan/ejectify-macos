@@ -12,6 +12,7 @@
 - Helps reduce the risk of data loss or corrupted volumes by safely unmounting them first.
 - Lets you choose which supported volumes Ejectify manages, including external volumes, ejectable internal volumes, and disk images.
 - Supports automatic unmounting when the display turns off or the system starts sleeping, then attempts to mount volumes again after wake.
+- With **System Starts Sleeping** selected, Ejectify asks macOS to keep successfully unmounted volumes with stable UUIDs offline until the Mac is awake and ready to remount them. Other apps, including backups, may be unable to mount those volumes during this interval.
 - Can optionally eject whole disks instead of unmounting volumes (this disables automatic remounting).
 - Can unlock encrypted APFS volumes when macOS cannot unlock them automatically, using an optional Keychain password fallback.
 - Available in more than 30 languages.

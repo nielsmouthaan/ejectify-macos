@@ -11,6 +11,9 @@ import Foundation
 /// Performs mount, unmount, and whole-disk eject requests via Disk Arbitration.
 enum DiskArbitrationVolumeOperator {
 
+    /// Existing app/helper wire result for an idempotent unmount that issued no disk request.
+    static let alreadyUnmountedMessage = "Volume already unmounted"
+
     /// Creates configured Disk Arbitration sessions for shared app/helper usage.
     enum DiskArbitrationSessionFactory {
 
@@ -30,7 +33,17 @@ enum DiskArbitrationVolumeOperator {
 
         /// Extracts and normalizes the best available UUID from a disk description dictionary.
         static func diskUUID(from diskInfo: [NSString: Any]) -> UUID? {
-            uuid(for: kDADiskDescriptionVolumeUUIDKey, from: diskInfo) ?? uuid(for: kDADiskDescriptionMediaUUIDKey, from: diskInfo)
+            identity(from: diskInfo)?.uuid
+        }
+
+        /// Preserves the description key alongside the UUID so approval matching uses the same identity as discovery.
+        static func identity(from diskInfo: [NSString: Any]) -> (uuid: UUID, key: CFString)? {
+            for key in [kDADiskDescriptionVolumeUUIDKey, kDADiskDescriptionMediaUUIDKey] {
+                if let uuid = uuid(for: key, from: diskInfo) {
+                    return (uuid, key)
+                }
+            }
+            return nil
         }
 
         /// Extracts and normalizes a UUID for the given Disk Arbitration description key.
@@ -146,7 +159,7 @@ enum DiskArbitrationVolumeOperator {
             return OperationResult(success: true, message: "Volume already mounted", status: nil)
         }
         if case .unmount = operation, !isMounted(disk: disk) {
-            return OperationResult(success: true, message: "Volume already unmounted", status: nil)
+            return OperationResult(success: true, message: alreadyUnmountedMessage, status: nil)
         }
 
         switch operation {

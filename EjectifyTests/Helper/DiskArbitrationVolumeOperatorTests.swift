@@ -6,9 +6,30 @@
 //
 
 @preconcurrency import DiskArbitration
+import Foundation
 import Testing
 
 struct DiskArbitrationVolumeOperatorTests {
+
+    @Test func mountApprovalMatchesTheSameUUIDKeyAsDiscovery() throws {
+        let volumeUUID = UUID()
+        let mediaUUID = UUID()
+        var description: [NSString: Any] = [
+            kDADiskDescriptionVolumeUUIDKey: volumeUUID,
+            kDADiskDescriptionMediaUUIDKey: mediaUUID
+        ]
+        let volume = try #require(DiskArbitrationVolumeOperator.DiskUUIDResolver.identity(from: description))
+        #expect(volume.uuid == volumeUUID)
+        #expect(CFEqual(volume.key, kDADiskDescriptionVolumeUUIDKey))
+
+        description[kDADiskDescriptionVolumeUUIDKey] = "invalid"
+        let media = try #require(DiskArbitrationVolumeOperator.DiskUUIDResolver.identity(from: description))
+        #expect(media.uuid == mediaUUID)
+        #expect(CFEqual(media.key, kDADiskDescriptionMediaUUIDKey))
+
+        description.removeValue(forKey: kDADiskDescriptionMediaUUIDKey)
+        #expect(DiskArbitrationVolumeOperator.DiskUUIDResolver.identity(from: description) == nil)
+    }
 
     @Test func normalEjectSkipsExplicitUnmount() {
         var operations: [String] = []

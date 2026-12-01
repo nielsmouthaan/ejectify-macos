@@ -41,6 +41,7 @@
 		C0A100000000000000000071 /* Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000073 /* Log.swift */; };
 		C0A100000000000000000072 /* Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0A100000000000000000073 /* Log.swift */; };
 		D1E700A12F8A000100C0D001 /* SystemSleepPowerObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E700A22F8A000100C0D001 /* SystemSleepPowerObserver.swift */; };
+		BFEFA0012F8A000100C0D001 /* SleepMountProtection.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFEFA0022F8A000100C0D001 /* SleepMountProtection.swift */; };
 		D1E700A42F8A000100C0D001 /* PrivilegedHelperLifecycleManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E700A32F8A000100C0D001 /* PrivilegedHelperLifecycleManager.swift */; };
 		D1E700A52F8A000100C0D001 /* OnboardingWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E700A62F8A000100C0D001 /* OnboardingWindowController.swift */; };
 		D1E700A92F8A000100C0D001 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E700AA2F8A000100C0D001 /* OnboardingView.swift */; };
@@ -171,6 +172,7 @@
 		C0A100000000000000000066 /* PrivilegedHelperConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivilegedHelperConfiguration.swift; sourceTree = "<group>"; };
 		C0A100000000000000000073 /* Log.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Log.swift; sourceTree = "<group>"; };
 		D1E700A22F8A000100C0D001 /* SystemSleepPowerObserver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemSleepPowerObserver.swift; sourceTree = "<group>"; };
+		BFEFA0022F8A000100C0D001 /* SleepMountProtection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepMountProtection.swift; sourceTree = "<group>"; };
 		D1E700A32F8A000100C0D001 /* PrivilegedHelperLifecycleManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivilegedHelperLifecycleManager.swift; sourceTree = "<group>"; };
 		D1E700A62F8A000100C0D001 /* OnboardingWindowController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingWindowController.swift; sourceTree = "<group>"; };
 		D1E700AA2F8A000100C0D001 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
@@ -281,6 +283,7 @@
 				D3F100A22FA2000100B0E001 /* GlobalHotKeyController.swift */,
 				D1E700A62F8A000100C0D001 /* OnboardingWindowController.swift */,
 				D1E700A22F8A000100C0D001 /* SystemSleepPowerObserver.swift */,
+				BFEFA0022F8A000100C0D001 /* SleepMountProtection.swift */,
 				D2A100A22F9B100100A0C001 /* UpdateController.swift */,
 			);
 			path = Controller;
@@ -583,6 +586,7 @@
 				F01400010000000000000001 /* PowerManagementLogPolicy.swift in Sources */,
 				B8DFADBA256D0565009E9296 /* ActivityController.swift in Sources */,
 				D1E700A12F8A000100C0D001 /* SystemSleepPowerObserver.swift in Sources */,
+				BFEFA0012F8A000100C0D001 /* SleepMountProtection.swift in Sources */,
 				B82E12D32570FF0F004547C7 /* Preference.swift in Sources */,
 				EB8200010000000000000001 /* UnlockVolumesWhenNeededPreference.swift in Sources */,
 				B8DE32CB2F61FBA9006AA048 /* main.swift in Sources */,

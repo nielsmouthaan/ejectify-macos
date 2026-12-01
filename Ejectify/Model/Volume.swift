@@ -39,6 +39,9 @@ final class Volume {
     /// Disk Arbitration UUID used to validate disk resolution when available.
     let diskUUID: UUID?
 
+    /// Disk Arbitration description key supplying the stable UUID for this volume.
+    let diskUUIDKey: CFString
+
     /// Human-readable volume name displayed in UI and logs.
     let name: String
 
@@ -88,6 +91,7 @@ final class Volume {
     init(
         id: String,
         diskUUID: UUID?,
+        diskUUIDKey: CFString = kDADiskDescriptionVolumeUUIDKey,
         name: String,
         url: URL,
         bsdName: String,
@@ -98,6 +102,7 @@ final class Volume {
     ) {
         self.id = id
         self.diskUUID = diskUUID
+        self.diskUUIDKey = diskUUIDKey
         self.name = name
         self.url = url
         self.bsdName = bsdName
@@ -144,7 +149,8 @@ final class Volume {
             return nil
         }
 
-        let diskUUID = DiskArbitrationVolumeOperator.DiskUUIDResolver.diskUUID(from: diskInfo)
+        let identity = DiskArbitrationVolumeOperator.DiskUUIDResolver.identity(from: diskInfo)
+        let diskUUID = identity?.uuid
         let id = diskUUID?.uuidString ?? fallbackID(name: name, bsdName: bsdName, diskInfo: diskInfo)
 
         let category: Category
@@ -172,6 +178,7 @@ final class Volume {
         return Volume(
             id: id,
             diskUUID: diskUUID,
+            diskUUIDKey: identity?.key ?? kDADiskDescriptionVolumeUUIDKey,
             name: name,
             url: url,
             bsdName: bsdName,

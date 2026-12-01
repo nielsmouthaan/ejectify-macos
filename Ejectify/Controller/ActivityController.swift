@@ -16,6 +16,9 @@ final class ActivityController {
     /// Volumes still pending wake-time reconciliation after an automatic unmount attempt.
     private var remountCandidates: [Volume] = []
 
+    /// Owned only during the system-sleep interval, until automatic mounting becomes eligible again.
+    private var sleepMountProtection: SleepMountProtection?
+
     /// Volume identifiers currently processing an unmount request.
     private var inFlightUnmounts: Set<String> = []
 
@@ -111,6 +114,7 @@ final class ActivityController {
 
     /// Re-registers event observers to match the current `Preference.unmountWhen` setting.
     func startMonitoring() {
+        sleepMountProtection = nil
         // Clear existing observers to avoid duplicate callbacks after preference changes.
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         DistributedNotificationCenter.default.removeObserver(self)
@@ -125,6 +129,9 @@ final class ActivityController {
     /// Handles all currently enabled volumes using the configured automatic disk operation.
     @objc func unmountVolumes(notification: Notification) {
         Log.powerEvents.log("Disk operation trigger received; notification=\(notification.name.rawValue)")
+        if notification.name == NSWorkspace.willSleepNotification {
+            prepareForSystemSleep()
+        }
         let enabledVolumes = Volume.mountedVolumes().filter(\.enabled)
 
         guard !Preference.ejectInsteadOfUnmount else {
@@ -147,6 +154,7 @@ final class ActivityController {
 
     /// Cancels pending mounts and clears remount candidates because ejected disks cannot be remounted automatically.
     func clearRemountStateForEjectMode() {
+        sleepMountProtection = nil
         let candidateCount = remountCandidates.count
         cancelAllPendingMountTasks(reason: "Eject mode enabled")
         remountCandidates.removeAll()
@@ -253,6 +261,7 @@ final class ActivityController {
         }
 
         if isNowReadyToMount {
+            sleepMountProtection = nil
             Log.powerEvents.info("Mount readiness changed; isReady=true")
             triggerMountPass()
         } else {
@@ -371,6 +380,11 @@ final class ActivityController {
         guard let volumeURL = notification.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL,
               let volume = Volume.fromURL(url: volumeURL),
               hasRemountCandidate(withID: volume.id) else {
+            return
+        }
+
+        // A mount that bypassed approval may disappear again. Reconcile this volume at wake.
+        if let uuid = volume.diskUUID, sleepMountProtection?.contains(uuid) == true {
             return
         }
 
@@ -809,6 +823,14 @@ final class ActivityController {
         systemSleepPowerObserver = nil
     }
 
+    /// Starts a protection interval for system sleep, including the workspace notification fallback.
+    private func prepareForSystemSleep() {
+        updateMountReadinessState(systemAwake: false)
+        if !Preference.ejectInsteadOfUnmount, sleepMountProtection == nil {
+            sleepMountProtection = SleepMountProtection()
+        }
+    }
+
     /// Delays system sleep while handling volumes and automatically releases sleep after success or timeout.
     private func beginSystemSleepDelay(token: Int) {
         if let pendingToken = pendingSystemSleepToken {
@@ -823,7 +845,7 @@ final class ActivityController {
         }
 
         pendingSystemSleepToken = token
-        updateMountReadinessState(systemAwake: false)
+        prepareForSystemSleep()
         Log.powerEvents.log("System sleep delayed for disk operations; maximumDelaySeconds=\(Self.maximumSystemSleepDelaySeconds)")
 
         pendingSystemSleepTimeoutTask?.cancel()
@@ -997,14 +1019,20 @@ final class ActivityController {
 
         inFlightUnmounts.insert(volumeID)
         Log.volumeOperations.log("Unmount request scheduled for \(volume.logLabel)")
-        VolumeOperationRouter.shared.unmount(volumeUUID: volume.diskUUID.map { $0 as NSUUID }, volumeName: volume.name, bsdName: volume.bsdName, force: Preference.forceUnmount) { [weak self] success, _, status in
-            Task { @MainActor [weak self] in
+        // A late completion must not reinstate protection after wake or a preference change.
+        VolumeOperationRouter.shared.unmount(volumeUUID: volume.diskUUID.map { $0 as NSUUID }, volumeName: volume.name, bsdName: volume.bsdName, force: Preference.forceUnmount) { [weak self, weak protection = sleepMountProtection] success, message, status in
+            Task { @MainActor [weak self, weak protection] in
                 guard let self else {
                     completion(success)
                     return
                 }
 
                 self.inFlightUnmounts.remove(volumeID)
+                if success, message != DiskArbitrationVolumeOperator.alreadyUnmountedMessage,
+                   let protection, let uuid = volume.diskUUID, volume.enabled,
+                   self.hasRemountCandidate(withID: volumeID) {
+                    protection.protect(uuid: uuid, descriptionKey: volume.diskUUIDKey)
+                }
                 self.applyRemountCandidateDisposition(
                     after: .unmountCompleted(success: success, status: status),
                     volumeID: volumeID
